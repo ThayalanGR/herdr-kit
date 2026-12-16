@@ -4,6 +4,8 @@ An independent macOS toolkit for people who use Herdr with coding agents. Write 
 
 [Explore the interactive tour](https://thayalangr.github.io/herdr-kit/) · [Download the latest release](https://github.com/ThayalanGR/herdr-kit/releases/latest) · [Report a problem](https://github.com/ThayalanGR/herdr-kit/issues/new)
 
+[![Interactive Herdr Kit tour showing Notes next to an example coding session](https://thayalangr.github.io/herdr-kit/preview.png)](https://thayalangr.github.io/herdr-kit/)
+
 ## Install
 
 Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.21 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
@@ -56,6 +58,10 @@ Auto options accept true or false. Set `models` to a map of template names to lo
 - Switch back to the stock layout before `herdr-kit uninstall`. Notes, personal configuration and update trust remain on disk.
 
 Develop in the checkout. Run `bash tests/check.sh`, then `./herdr-kit plan` and `./herdr-kit install` from the checkout. Installed files are managed copies. [Operations and releases](docs/operations.md) · [Audit](docs/audit.md) · [Notices](NOTICE)
+
+## Contributing
+
+[Open an issue](https://github.com/ThayalanGR/herdr-kit/issues/new) with a reproducible example, or start with the [contributor guide](CONTRIBUTING.md). Use sample data in previews and remove private text from logs.
 
 ## License
 
