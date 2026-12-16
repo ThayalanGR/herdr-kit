@@ -33,6 +33,9 @@ tabs.forEach((tab, index) => {
 });
 showScene(0);
 tabList.hidden = false;
+const gear = document.querySelector('#gear');
+gear.hidden = false;
+gear.addEventListener('click', () => showScene(tabs.indexOf(document.querySelector('#tab-settings')), true));
 
 const search = document.querySelector('#find-docs');
 const result = document.querySelector('#search-result');

@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Herdr Kit · A better desk for your coding agents</title>
+  <title>Herdr Kit · Notes and agent tools for macOS</title>
   <meta name="description" content="An independent macOS toolkit for Herdr. Keep notes, agent handoffs, usage limits and sleep controls in the workspace where you code.">
   <link rel="canonical" href="https://thayalangr.github.io/herdr-kit/">
-  <meta name="theme-color" content="#09131f">
+  <meta name="theme-color" content="#0e0f11">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Herdr Kit · A better desk for your coding agents">
+  <meta property="og:title" content="Herdr Kit · Notes and agent tools for macOS">
   <meta property="og:description" content="Notes, agent handoffs, usage limits and sleep controls in your Herdr workspace.">
   <meta property="og:url" content="https://thayalangr.github.io/herdr-kit/">
   <meta property="og:image" content="https://thayalangr.github.io/herdr-kit/preview.png">
@@ -32,35 +32,26 @@
   </header>
   <main id="main">
     <section class="hero shell" aria-labelledby="hero-title">
-      <div>
-        <p class="eyebrow"><span></span> BUILT FOR HERDR ON MACOS <span class="release">V0.2.0</span></p>
-        <h1 id="hero-title">A better desk for<br class="desktop-break"> your <em>coding agents.</em></h1>
-      </div>
-      <div class="hero-aside">
-        <p>Keep project notes, plan limits, and agent handoffs in the workspace where you already code.</p>
-        <div class="actions">
-          <a class="primary" href="https://github.com/ThayalanGR/herdr-kit/releases/latest">Get the release <span aria-hidden="true">↗</span></a>
-          <a class="secondary" href="#quickstart">Quickstart <span aria-hidden="true">↓</span></a>
-        </div>
+      <h1 id="hero-title">Your notes, right beside<br> your agents.</h1>
+      <p>Herdr Kit adds a shared notebook, agent handoffs and usage meters to <a href="https://herdr.dev/">Herdr</a> on macOS.</p>
+      <div class="actions">
+        <a class="primary" href="#quickstart">Install Herdr Kit <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="https://github.com/ThayalanGR/herdr-kit/releases/latest">GitHub releases <span aria-hidden="true">↗</span></a>
       </div>
     </section>
 
-    <section id="preview" class="preview shell" aria-labelledby="preview-title">
-      <div class="preview-head">
-        <h2 id="preview-title"><span aria-hidden="true"></span> Interactive workspace</h2>
-        <p>Illustrative workspace · Sample data</p>
-      </div>
+    <section id="preview" class="preview shell" aria-label="Sample Herdr workspace">
       <div class="feature-tabs" hidden aria-label="Workspace features">
-        <button type="button" id="tab-notes" aria-controls="workspace-notes"><span aria-hidden="true">▤</span> Notes</button>
-        <button type="button" id="tab-hybrid" aria-controls="workspace-hybrid"><span aria-hidden="true">⇄</span> Handoffs</button>
-        <button type="button" id="tab-status" aria-controls="workspace-status"><span aria-hidden="true">◴</span> Status &amp; sleep</button>
-        <button type="button" id="tab-settings" aria-controls="workspace-settings"><span aria-hidden="true">⌘</span> Kit Settings</button>
+        <button type="button" id="tab-notes" aria-controls="workspace-notes">Notes</button>
+        <button type="button" id="tab-hybrid" aria-controls="workspace-hybrid">Handoffs</button>
+        <button type="button" id="tab-status" aria-controls="workspace-status">Usage &amp; sleep</button>
+        <button type="button" id="tab-settings" aria-controls="workspace-settings">Settings</button>
       </div>
       <div class="workbench">
         <div class="work-title">
           <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span>atlas <span class="muted">/</span> Herdr Kit</span>
-          <span class="layout-label">⌘⇧L <span class="muted">Layout</span></span>
+          <span>atlas</span>
+          <span class="layout-label">Sample workspace</span>
         </div>
         <div class="desk">
           <aside class="rail" aria-label="Example spaces">
@@ -88,10 +79,12 @@
                 <div class="sidepane">
                   <div class="pane-tabs"><span>Files</span><span>Changes</span><strong>Notes</strong></div>
                   <div class="pane-content">
-                    <p class="work-label">ATLAS / PROJECT NOTES</p>
+                    <p class="work-label">All notes &nbsp; / &nbsp; Atlas</p>
                     <h3>Search rollout</h3>
-                    <ul class="task-list"><li><span aria-label="Done">✓</span> Index titles and tags</li><li><span aria-label="To do">□</span> Check the empty state</li><li><span aria-label="To do">□</span> Capture a review note</li></ul>
-                    <p class="tag">#release</p>
+                    <ul class="task-list"><li><label><input type="checkbox" checked> Index titles and tags</label></li>
+                      <li><label><input type="checkbox"> Check the empty state</label></li>
+                      <li><label><input type="checkbox"> Request a review</label></li></ul>
+                    <p class="muted">Follow up with the reviewer before merging.</p>
                   </div>
                 </div>
               </div>
@@ -133,24 +126,34 @@
             <div class="scene" id="workspace-settings" aria-labelledby="tab-settings">
               <div class="scene-body settings-scene">
                 <div class="palette">
-                  <div class="palette-title"><span aria-hidden="true">⌘</span> Kit Settings <span class="muted">v0.2.0</span></div>
+                  <div class="palette-title"><span aria-hidden="true">⌘</span> Kit Settings <span class="muted">v0.2.1</span></div>
                   <div class="setting-row"><span>Notes</span><span class="switch on">On</span></div>
                   <div class="setting-row"><span>Hybrid handoffs</span><span class="switch">Auto</span></div>
                   <div class="setting-row"><span>Signed updates</span><span class="switch">Off</span></div>
                   <div class="palette-actions"><span>Check for updates</span><span>Rollback</span><span>Resume</span></div>
                 </div>
               </div>
-              <div class="scene-caption"><strong>Manage the kit in Herdr.</strong> Open <kbd>Kit Settings</kbd> from the command palette for feature toggles and update controls.</div>
+              <div class="scene-caption"><strong>Manage the kit in Herdr.</strong> Click the gear to choose features and manage updates.</div>
             </div>
           </div>
         </div>
-        <div class="work-status"><span><i></i> main</span><span>Herdr Kit <span class="muted">/</span> v0.2.0</span><span>☾ &nbsp;Sleep normal</span></div>
+        <div class="work-status">
+          <span>Claude <span class="meter"></span> 72% left</span>
+          <span>Codex <span class="meter"></span> 58% left</span>
+          <span class="sleep">☾ &nbsp;Sleep normal</span>
+          <button id="gear" type="button" title="Herdr Kit Settings" aria-label="Show Kit Settings demo" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 2h4l.7 2.6 2 .9 2.4-1.3 2.7 3-1.4 2.2.7 2.1 2.1 1-.9 3.9-2.6.1-1.5 1.8.3 2.5-3.7 1.6-1.7-2h-2.2l-1.7 2-3.7-1.6.3-2.5-1.5-1.8-2.6-.1-.9-3.9 2.1-1 .7-2.1-1.4-2.2 2.7-3 2.4 1.3 2-.9Z"/>
+              <circle cx="12" cy="12" r="3.5"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </section>
 
     <section id="docs" class="docs shell" aria-labelledby="docs-title">
       <header class="docs-head">
-        <div><p class="eyebrow"><span></span> DOCUMENTATION</p><h2 id="docs-title">Set up your kit.</h2></div>
+        <h2 id="docs-title">Documentation</h2>
         <div id="doc-search" class="search" hidden>
           <label for="find-docs">Search the docs</label>
           <input type="search" id="find-docs" placeholder="Try “rollback” or “notes”" autocomplete="off">
@@ -175,7 +178,7 @@
         <details id="configuration">
           <summary>Configuration <span>Features, preferences and updates</span></summary>
           <div class="doc-content">
-            <p>Search for <strong>Kit Settings</strong> in Herdr’s command palette to manage features and updates. For CLI setup, put overrides in <code>~/.config/herdr-kit/config.json</code> and run <code>herdr-kit install</code>. CLI examples assume <code>~/.local/bin</code> is on PATH.</p>
+            <p>In version 0.2.1 or later, click the gear at the bottom right. You can also search for <strong>Herdr Kit Settings</strong> in Herdr’s command palette to manage features and updates. For CLI setup, put overrides in <code>~/.config/herdr-kit/config.json</code> and run <code>herdr-kit install</code>. CLI examples assume <code>~/.local/bin</code> is on PATH.</p>
             <pre><code>{"hybrid": false, "claude_usage": true}</code></pre>
             <dl class="definitions">
               <dt>On by default</dt><dd>Notes, Notes shortcuts, Keep Awake, and top-right toasts.</dd>
