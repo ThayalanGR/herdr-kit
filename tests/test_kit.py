@@ -71,7 +71,12 @@ class KitTest(unittest.TestCase):
                 self.assertEqual(footer[-1]["content"]["mod"], "kit-settings")
                 self.assertEqual(footer[-1]["size"]["px"], footer[-1]["min"])
                 self.assertEqual(footer[-2]["id"] == "status-awake", flags["awake"])
-                self.assertEqual(len(footer[0]["children"]), (mask & 1) + bool(mask & 2))
+                expected = [None, "claude-limits", "codex-limits", "usage-bar"][mask & 3]
+                self.assertEqual([block["content"]["mod"] for block in footer[0]["children"]],
+                                 [expected] if expected else [])
+                for provider in ("claude-limits", "codex-limits"):
+                    path = self.app / "mods/usage-bar" / (provider + ".js")
+                    self.assertEqual(path.exists(), expected == "usage-bar")
 
     def test_lifecycle(self):
         self.call(KIT, "plan")

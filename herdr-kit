@@ -100,6 +100,9 @@ def layout(cfg):
     plans, awake, _ = status["children"]
     plans["children"] = [block for block, key in zip(plans["children"], ["claude_usage", "codex_usage"])
                          if cfg[key]]
+    if len(plans["children"]) == 2:
+        plans["children"] = [{"id": "status-meters", "type": "block", "size": {"weight": 1},
+                              "content": {"mod": "usage-bar"}}]
     if not cfg["awake"]:
         status["children"].remove(awake)
     if not plans["children"]:
@@ -144,6 +147,9 @@ def build(cfg, stage, app):
                 shutil.copyfile(p, target / p.name)
         for icon in icons:
             shutil.copyfile(ROOT / "mods/claude-limits" / icon, target / icon)
+        if name == "usage-bar":
+            for provider in ("claude-limits", "codex-limits"):
+                shutil.copyfile(ROOT / "mods" / provider / "main.js", target / (provider + ".js"))
         if name == "sheet-tabs-notes":
             for asset in ["sidebar.js", "foot-left.svg", "foot-right.svg"]:
                 shutil.copyfile(APP / "mods/sheet-tabs" / asset, target / asset)
@@ -182,6 +188,8 @@ def build(cfg, stage, app):
     if cfg["claude_usage"]:
         mod("claude-limits")
         helper("claude-usage")
+    if cfg["claude_usage"] and cfg["codex_usage"]:
+        mod("usage-bar")
     if cfg["awake"]:
         mod("keep-awake", ["refresh.svg"])
         helper("awake")

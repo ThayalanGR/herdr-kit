@@ -113,18 +113,21 @@ export default class CodexLimits extends View {
       .child(svg(this.loading ? "mods/workspace-chrome/spinner.svg" : ICON("refresh")).size(size).when(this.loading, (s) => s.spin(900)));
   }
 
-  segment(t) {
+  segment(t, available) {
     const u = shared(KEY);
     const zoom = settings().zoom || 1;
-    const width = (this.footerWidth ?? 0) / zoom;
+    const width = available ?? (this.footerWidth ?? 0) / zoom;
     const refresh = width >= 64;
-    const room = width - (refresh ? 36 : 0);
-    const wrap = (pill) => h_flex().id(KEY + "-footer").size_full().min_w(0).items_center().gap(5)
-      .on_size_change(({ width }, cx) => {
-        if (width === this.footerWidth) return;
-        this.footerWidth = width;
-        cx.notify();
-      })
+    const controls = 36;
+    const room = width - (refresh ? controls : 0);
+    const wrap = (pill) => h_flex().id(KEY + "-footer").min_w(0).items_center().gap(5)
+      .when(available != null, el => el.flex_none().max_w(width).h_full())
+      .when(available == null, el => el.size_full()
+        .on_size_change(({ width }, cx) => {
+          if (width === this.footerWidth) return;
+          this.footerWidth = width;
+          cx.notify();
+        }))
       .when(refresh, (el) => el.child(div().w(1).h(14).flex_none().mr(3).bg(t.muted)))
       .child(h_flex().flex_initial().min_w(0).overflow_hidden().child(pill))
       .when(refresh, (el) => el.child(this.refreshButton(t, 12)));
@@ -134,6 +137,7 @@ export default class CodexLimits extends View {
       .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(open)
       .child(image(BRAND).size(14).flex_none());
     if (!u || (u.error && !u.limits)) {
+      this.fullWidth = undefined;
       const message = u?.error ?? "Loading…";
       return wrap(pill.tooltip(`Codex usage: ${message}`)
         .when(width >= 164, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(message))));
@@ -155,21 +159,29 @@ export default class CodexLimits extends View {
     const creditText = cs ? creditLabel(c) : "";
     const primary = windows.find(([, l]) => l === b) ?? windows[0];
     // Measure the natural pill width independently of the reserved Refresh button.
-    const signature = [zoom, u.stale, creditText, ...windows.map(([, l]) => l.over ? "reset" : pct(100 - l.pct))].join("|");
+    const signature = [zoom, u.stale, creditText, ...windows.map(([, l]) => l.over ? "reset" : [l.kind, pct(100 - l.pct), l.reset ? left(l.reset) : ""])].join("|");
     if (this.signature !== signature) {
       this.signature = signature;
       this.required = {};
     }
-    const modes = ["full", "timers", "meters", "compact", "percent", "primary", "icon"];
+    // Equal-width variants never trigger another size callback.
+    const modes = ["full"];
+    if (cs) modes.push("timers");
+    if (windows.some(([, l]) => !l.over && l.reset != null)) modes.push("meters");
+    modes.push("compact", "percent", "primary", "icon");
     const mode = room < 60 ? "icon" : modes.find((name) => name === "icon" || (this.required[name] ?? 0) <= room);
     const shown = mode === "icon" ? [] : mode === "primary" ? [primary].filter(Boolean) : windows;
     const showLabel = mode === "full" || mode === "timers" || mode === "meters";
     const showMeter = showLabel || mode === "compact";
     const showReset = mode === "full" || mode === "timers";
-    pill.on_size_change(({ width }, cx) => {
+    pill.id(KEY + "-" + mode).on_size_change(({ width }, cx) => {
       const needed = Math.ceil(width / zoom);
       if (this.required[mode] === needed) return;
       this.required[mode] = needed;
+      if (available != null && mode === "full" && this.fullWidth !== needed + controls) {
+        this.fullWidth = needed + controls;
+        cx.notify();
+      }
       if (mode !== "icon" && needed > room) cx.notify();
     });
     const group = ([name, l]) => {

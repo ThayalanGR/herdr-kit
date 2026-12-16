@@ -25,6 +25,8 @@ For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit
 
 Click the stacked layers icon at the bottom right of the Herdr Kit layout, or open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Review your feature choices and apply them together. The panel checks dependencies and existing files before saving. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
 
+Claude and Codex share the status bar. When space is tight, the meters hide countdowns and secondary details first. Click either meter to see the full breakdown.
+
 Use the update controls to check for a signed version, install it, or roll back one installation. Rolling back to a version before 0.2.0 removes the settings panel. The CLI remains available.
 
 ## Options
