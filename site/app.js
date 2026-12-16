@@ -33,9 +33,29 @@ tabs.forEach((tab, index) => {
 });
 showScene(0);
 tabList.hidden = false;
-const gear = document.querySelector('#gear');
-gear.hidden = false;
-gear.addEventListener('click', () => showScene(tabs.indexOf(document.querySelector('#tab-settings')), true));
+
+const viewer = document.querySelector('#preview dialog');
+const enlarged = viewer.querySelector('.enlarged');
+if (typeof viewer.showModal === 'function') {
+  document.querySelectorAll('.capture').forEach(link => {
+    link.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const image = link.querySelector('img').cloneNode();
+      image.loading = 'eager';
+      enlarged.replaceChildren(image);
+      viewer.showModal();
+      const position = getComputedStyle(link.querySelector('img')).objectPosition;
+      // Align the review terminal at the start of its code, leaving a small gutter.
+      enlarged.scrollLeft = link.closest('#workspace-review')
+        ? enlarged.scrollWidth * 0.205 - enlarged.clientWidth * 0.04
+        : (enlarged.scrollWidth - enlarged.clientWidth) * parseFloat(position) / 100;
+    });
+  });
+  viewer.addEventListener('click', event => {
+    if (event.target === viewer || event.target.tagName === 'IMG') viewer.close();
+  });
+}
 
 const search = document.querySelector('#find-docs');
 const result = document.querySelector('#search-result');

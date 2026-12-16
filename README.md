@@ -2,9 +2,9 @@
 
 An independent macOS toolkit for people who use Herdr with coding agents. Write notes beside Files and Changes, check plan limits, manage sleep and hand work between visible agent tabs.
 
-[Explore the interactive tour](https://thayalangr.github.io/herdr-kit/) · [Download the latest release](https://github.com/ThayalanGR/herdr-kit/releases/latest) · [Report a problem](https://github.com/ThayalanGR/herdr-kit/issues/new)
+[See Herdr Kit in use](https://thayalangr.github.io/herdr-kit/) · [Download the latest release](https://github.com/ThayalanGR/herdr-kit/releases/latest) · [Report a problem](https://github.com/ThayalanGR/herdr-kit/issues/new)
 
-[![Interactive Herdr Kit tour showing Notes next to an example coding session](https://thayalangr.github.io/herdr-kit/preview.png)](https://thayalangr.github.io/herdr-kit/)
+[![Herdr Kit with the Search rollout note beside a running project](https://thayalangr.github.io/herdr-kit/preview.png)](https://thayalangr.github.io/herdr-kit/)
 
 ## Install
 
