@@ -201,7 +201,7 @@ export default class KitSettings extends View {
             cx.stop_propagation();
             run("mod.open", { name: "kit-settings" });
           })
-          .child(svg("mods/workspace-chrome/settings.svg").size(15)));
+          .child(svg("mods/kit-settings/mark.svg").size(17)));
     }
     const busy = Boolean(this.pending);
     const count = Object.keys(this.changes).length;
@@ -214,7 +214,7 @@ export default class KitSettings extends View {
       }).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13);
     const header = h_flex().flex_none().px(18).py(13).gap(10).items_center().border_b(1).border_color(t.border)
       .child(h_flex().size(36).flex_none().items_center().justify_center().rounded(8).bg(t.raised)
-        .child(svg("mods/workspace-chrome/settings.svg").size(19).text_color(t.accent)))
+        .child(svg("mods/kit-settings/mark.svg").size(19).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().font_semibold().text_size(17).child("Herdr Kit Settings"))
         .child(div().text_size(11).text_color(t.muted).child(this.status ? `Installed · ${this.status.version}` : "Local installation")))

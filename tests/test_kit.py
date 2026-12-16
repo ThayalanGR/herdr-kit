@@ -157,6 +157,8 @@ class KitTest(unittest.TestCase):
         self.assertFalse(self.notes.exists())
         self.assertEqual(applied["config"]["models"]["codex-lead"], "custom")
         self.assertTrue((self.app / "mods/kit-settings/mod.json").exists())
+        self.assertEqual((self.app / "mods/kit-settings/mark.svg").read_bytes(),
+                         (ROOT / "site/mark.svg").read_bytes())
         reverted = json.loads(self.call(panel, "panel", "rollback"))
         self.assertTrue(reverted["paused"])
         self.assertEqual(reverted["config"], before["config"])
