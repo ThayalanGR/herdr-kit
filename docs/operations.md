@@ -20,7 +20,7 @@ herdr-kit trust --repository https://github.com/OWNER/REPO.git --public-key /pat
 herdr-kit check
 ```
 
-Set updates to true in config.json and run `herdr-kit install` to schedule checks at login and daily. Scheduled updates can execute new code as the user. To stop them, set updates to false and reinstall. Key rotation requires manual verification and replacement of the local allowed_signers and origin files under ~/.config/herdr-kit. Rollback covers one installation. It does not roll back user data, trust or configuration.
+Set updates to true in config.json and run `herdr-kit install` to schedule checks at login and daily. The scheduled job requests a macOS notification after a successful upgrade. Notification delivery depends on your Mac settings. Scheduled updates can execute new code as the user. To stop them, set updates to false and reinstall. Key rotation requires manual verification and replacement of the local allowed_signers and origin files under ~/.config/herdr-kit. Rollback covers one installation. It restores saved kit settings if the configuration still matches the installed revision. Manual edits, personal notes and update trust stay on disk.
 
 ## Maintainer release checklist
 

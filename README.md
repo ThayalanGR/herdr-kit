@@ -2,9 +2,11 @@
 
 An independent macOS toolkit for people who use Herdr with coding agents. Write notes beside Files and Changes, check plan limits, manage sleep and hand work between visible agent tabs.
 
+[Explore the interactive tour](https://thayalangr.github.io/herdr-kit/) · [Download the latest release](https://github.com/ThayalanGR/herdr-kit/releases/latest) · [Report a problem](https://github.com/ThayalanGR/herdr-kit/issues/new)
+
 ## Install
 
-Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.20 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
+Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.21 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
 
 Download the tar.gz asset from [Releases](https://github.com/ThayalanGR/herdr-kit/releases/latest). Extract the release archive, open its directory in Terminal and choose one install command.
 
@@ -16,6 +18,12 @@ Download the tar.gz asset from [Releases](https://github.com/ThayalanGR/herdr-ki
 Select **Herdr Kit** in the layout switcher (⌘⇧L). The installer leaves the current layout selected. CLI examples assume ~/.local/bin is on PATH.
 
 For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit plan --adopt` before using `./herdr-kit install --adopt`. Adoption backs up and replaces existing files at the listed destinations. It cannot override conflicting shortcuts or edited managed files. A shared Claude and Codex skill can be updated once through its existing alias. Use a separate backup for personal notes.
+
+## Settings
+
+Open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Review your feature choices and apply them together. The panel checks dependencies and existing files before saving. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
+
+Use the update controls to check for a signed version, install it, or roll back one installation. Rolling back to a version before 0.2.0 removes the settings panel. The CLI remains available.
 
 ## Options
 

@@ -129,6 +129,40 @@ class KitTest(unittest.TestCase):
         self.assertFalse((self.home / ".local/share/herdr-kit/state.json").exists())
         self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new"}})
 
+    def test_settings_panel(self):
+        self.cfg.write_text('{"models":{"codex-lead":"custom"}}')
+        self.call(KIT, "install")
+        panel = self.bin / "herdr-kit"
+        before = json.loads(self.call(panel, "panel", "status"))
+        self.assertEqual(before["config"]["hybrid"], "auto")
+        self.assertTrue(before["enabled"]["hybrid"])
+        self.assertFalse(before["trusted"])
+        self.assertFalse(before["rollback"])
+        applied = json.loads(self.call(panel, "panel", "apply", '{"notes":false,"hybrid":false}'))
+        self.assertFalse(applied["enabled"]["notes"])
+        self.assertTrue(applied["rollback"])
+        self.assertFalse(self.notes.exists())
+        self.assertEqual(applied["config"]["models"]["codex-lead"], "custom")
+        self.assertTrue((self.app / "mods/kit-settings/mod.json").exists())
+        reverted = json.loads(self.call(panel, "panel", "rollback"))
+        self.assertTrue(reverted["paused"])
+        self.assertEqual(reverted["config"], before["config"])
+        self.assertTrue(self.notes.exists())
+        self.assertFalse(json.loads(self.call(panel, "panel", "resume"))["paused"])
+
+    def test_settings_reject_failed_changes(self):
+        self.call(KIT, "install")
+        panel = self.bin / "herdr-kit"
+        before = self.layout.read_bytes()
+        for changes in ({"models": {}}, {"notes": "false"}, {"updates": True}, {"unknown": True}):
+            self.call(panel, "panel", "apply", json.dumps(changes), fail=True)
+            self.assertFalse(self.cfg.exists())
+            self.assertEqual(before, self.layout.read_bytes())
+        self.notes.write_text("personal edits")
+        self.call(panel, "panel", "apply", '{"notes":false}', fail=True)
+        self.assertFalse(self.cfg.exists())
+        self.assertEqual(self.notes.read_text(), "personal edits")
+
     def test_note_storage(self):
         note = dict(id="kitexample1234", title="Demo", tags="", body="hello", folder="",
                     archived=False, trashed=0, pinned=False, revision=None)
@@ -168,7 +202,13 @@ class KitTest(unittest.TestCase):
         self.call(KIT, "check", fail=True)
         git("update-ref", "refs/tags/published-v99.1.0", "refs/tags/v99.1.0")
         self.assertIn("Verified v99.1.0", self.call(KIT, "check"))
-        self.assertIn("Installed Herdr Kit 99.1.0", self.call(KIT, "update"))
+        def panel(action):
+            result = subprocess.run([self.bin / "herdr-kit", "panel", action], env=self.env,
+                                    capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+        self.assertEqual(panel("check")["available"], "99.1.0")
+        self.assertEqual(panel("update")["version"], "99.1.0")
+        self.assertIsNone(panel("check")["available"])
         self.assertIn("Already current", self.call(KIT, "update"))
         self.call(KIT, "rollback")
         self.assertIn("Verified v99.1.0", self.call(KIT, "check"))

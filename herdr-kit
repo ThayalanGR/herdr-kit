@@ -2,7 +2,9 @@
 """Install, verify and update the local Herdr customization."""
 import argparse
 import base64
+from contextlib import redirect_stdout
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -49,9 +51,10 @@ def run(*args, **kwargs):
                           timeout=120, **kwargs).stdout.strip()
 
 
-def options():
+def options(user=None):
     defaults = read(ROOT / "defaults.json")
-    user = read(CONFIG, {})
+    if user is None:
+        user = read(CONFIG, {})
     require(isinstance(user, dict), "Expected an object in config.json")
     require(not user.keys() - defaults.keys(), f"Unknown options {user.keys() - defaults.keys()}")
     cfg = {**defaults, **user}
@@ -160,6 +163,7 @@ def build(cfg, stage, app):
             put(CURRENT / rel, p.read_bytes(), os.access(p, os.X_OK))
     wrapper = '#!/bin/sh\nexec ' + shlex.join([sys.executable, str(CURRENT / NAME)]) + ' "$@"\n'
     put(BIN / NAME, wrapper.encode(), True)
+    mod("kit-settings")
     if cfg["notes"]:
         helper("herdr-notes")
         mod("notes")
@@ -298,7 +302,7 @@ def shared_changes(old, new, changes, conflicts):
             changes[path] = (before, pack(encode(doc), before[1] if before else 0o600))
 
 
-def transition(old, new, preview=False, adopt=False, uninstall=False):
+def transition(old, new, preview=False, adopt=False, uninstall=False, settings=None):
     changes, conflicts = {}, []
     prior, wanted = old.get("files", {}), new.get("files", {})
     for filename in sorted(prior.keys() | wanted.keys()):
@@ -316,6 +320,8 @@ def transition(old, new, preview=False, adopt=False, uninstall=False):
             conflicts.append(filename)
         else:
             changes[path] = (current, target)
+    if settings:
+        changes[CONFIG] = settings
     shared_changes(old.get("fields", {}), new.get("fields", {}), changes, conflicts)
     for p, (_, value) in changes.items():
         if CURRENT not in p.parents:
@@ -360,10 +366,15 @@ def transition(old, new, preview=False, adopt=False, uninstall=False):
     print("Removed managed files." if uninstall else f"Installed Herdr Kit {new['version']}.")
 
 
-def install(old, args):
+def install(old, args, changes=None):
     if "HERDR_KIT_EXPECTED" in os.environ:
         require(old.get("version") == os.environ["HERDR_KIT_EXPECTED"], "Install changed during update")
-    cfg = options()
+    before = snapshot(CONFIG)
+    user = json.loads(base64.b64decode(before[0])) if before else {}
+    require(isinstance(user, dict), "Expected an object in config.json")
+    desired = {**user, **(changes or {})}
+    cfg = options(desired)
+    settings = None if user == desired else (before, pack(encode(desired), 0o600))
     require(re.fullmatch(SEMVER, VERSION), "Invalid VERSION")
     print("Enabled", ", ".join(k for k, value in cfg.items() if value is True))
     app = shutil.which("herdr-app")
@@ -371,10 +382,10 @@ def install(old, args):
     print(run(app, "--version"))
     with tempfile.TemporaryDirectory() as tmp:
         files, fields = build(cfg, Path(tmp), app)
-        new = {"version": VERSION, "features": cfg,
+        new = {"version": VERSION, "features": cfg, "config": desired,
                "files": {str(p): {"value": pack(*v)} for p, v in files.items()},
                "fields": {str(p): {k: {"value": v} for k, v in d.items()} for p, d in fields.items()}}
-        transition(old, new, args.action == "plan", args.adopt)
+        transition(old, new, args.action == "plan", args.adopt, settings=settings)
 
 
 def version(s):
@@ -422,8 +433,68 @@ def update(old, check):
         print("Verified", tag)
         if not check:
             git("checkout", "-q", "--detach", ref)
-            subprocess.run([sys.executable, str(Path(tmp) / NAME), "install"], check=True,
-                           env={**os.environ, "HERDR_KIT_EXPECTED": old["version"]})
+            print(run(sys.executable, Path(tmp) / NAME, "install",
+                      env={**os.environ, "HERDR_KIT_EXPECTED": old["version"]}))
+            if os.environ.get("HERDR_KIT_SCHEDULED") and sys.platform == "darwin":
+                subprocess.run(["/usr/bin/osascript", "-e",
+                                f'display notification "Installed {tag}" with title "Herdr Kit"'],
+                               check=False)
+        return tag[1:]
+
+
+def rollback(old):
+    previous = read(PREVIOUS)
+    require(previous, "No previous installation")
+    settings = None
+    before = snapshot(CONFIG)
+    user = json.loads(base64.b64decode(before[0])) if before else {}
+    if "config" in previous and old.get("config") == user and previous["config"] != user:
+        settings = (before, pack(encode(previous["config"]), 0o600))
+    transition(old, previous, settings=settings)
+    (DATA / "paused").touch()
+
+
+def panel(args):
+    action = args.operation or "status"
+    changes = json.loads(args.changes)
+    require(isinstance(changes, dict), "Expected a settings object")
+    require(action == "apply" or not changes, "Use Apply to change settings")
+    old = read(STATE, {})
+    require(old, "Install Herdr Kit first")
+    messages = {"status": "", "apply": "Settings saved", "resume": "Scheduled updates resumed",
+                "rollback": "Restored previous installation. Scheduled updates paused.",
+                "check": "Up to date", "update": "Up to date"}
+    available = None
+    with redirect_stdout(io.StringIO()):
+        if action in ("check", "update"):
+            require((CONFIG.parent / "allowed_signers").is_file() and (CONFIG.parent / "origin").is_file(),
+                    "Configure a trusted release source first.")
+            result = update(old, action == "check")
+            if result and action == "check":
+                available = result
+                messages[action] = f"Version {result} available"
+            elif result:
+                messages[action] = f"Installed {result}"
+        elif action != "status":
+            with (DATA / "lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                old = read(STATE, {})
+                require(old and old["version"] == VERSION, "Reopen settings after the installation changes.")
+                if action == "apply":
+                    require(not args.adopt and "models" not in changes, "Unsupported setting")
+                    install(old, args, changes)
+                elif action == "rollback":
+                    rollback(old)
+                elif action == "resume":
+                    (DATA / "paused").unlink(missing_ok=True)
+    state = read(STATE)
+    user = read(CONFIG, {})
+    require(isinstance(user, dict), "Expected an object in config.json")
+    config = {**read(ROOT / "defaults.json"), **user}
+    print(json.dumps(dict(version=state["version"], config=config, enabled=state["features"],
+                          available=available, paused=(DATA / "paused").exists(), rollback=PREVIOUS.is_file(),
+                          trusted=all((CONFIG.parent / key).is_file() for key in ("origin", "allowed_signers")),
+                          message=messages[action])))
 
 
 def desktop_updates():
@@ -448,21 +519,24 @@ def desktop_updates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume"])
+    parser.add_argument("action", choices=["plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume", "panel"])
+    parser.add_argument("operation", nargs="?", choices=["status", "apply", "check", "update", "rollback", "resume"])
+    parser.add_argument("changes", nargs="?", default="{}")
     parser.add_argument("--ota", action="store_true", help="Enable daily signed updates from a release package")
     parser.add_argument("--repository")
     parser.add_argument("--public-key")
     parser.add_argument("--adopt", action="store_true", help="Back up and replace unowned files in the plan")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "panel":
+        return panel(args)
+    require(not args.operation, "Unexpected extra arguments")
     if args.ota:
         require(args.action == "install", "--ota applies to install only")
         require((ROOT / "release.pub").is_file(), "Use the packaged release or configure trust manually.")
         run(sys.executable, ROOT / NAME, "trust", "--public-key", ROOT / "release.pub",
             "--repository", (ROOT / "release.origin").read_text().strip())
-        options()
-        snapshot(CONFIG)
-        write(CONFIG, pack(encode({**read(CONFIG, {}), "updates": True}), 0o600))
+
     if args.action == "trust":
         require(args.repository and args.public_key, "Supply --repository and --public-key")
         require(re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", args.repository), "Expected a GitHub URL")
@@ -502,16 +576,14 @@ def main():
                 transition(old, json.loads(json.dumps(old)), preview=True)
             return
         if args.action == "install":
-            return install(old, args)
+            return install(old, args, {"updates": True} if args.ota else None)
         require(old, "No managed installation")
         if args.action == "resume":
             (DATA / "paused").unlink(missing_ok=True)
             print("Scheduled updates unpaused.")
             return
         if args.action == "rollback":
-            require(PREVIOUS.is_file(), "No previous installation")
-            transition(old, read(PREVIOUS))
-            (DATA / "paused").touch()
+            rollback(old)
             print("Scheduled updates paused. Run herdr-kit resume when ready.")
             return
         transition(old, {}, uninstall=True)

@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Herdr Kit Settings",
+  "overlay": { "kind": "dialog", "width": 580, "height": 0.84, "modal": true },
+  "palette": [
+    {
+      "title": "Herdr Kit Settings",
+      "command": "mod.open",
+      "args": { "name": "kit-settings" },
+      "words": "kit preferences features updates rollback"
+    }
+  ]
+}
