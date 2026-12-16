@@ -426,6 +426,26 @@ def update(old, check):
                            env={**os.environ, "HERDR_KIT_EXPECTED": old["version"]})
 
 
+def desktop_updates():
+    launcher = shutil.which("herdr-app")
+    paths = [Path(launcher).resolve()] if launcher else []
+    if sys.platform == "darwin":
+        running = run("/bin/ps", "-axo", "comm=").splitlines()
+        paths.extend(Path(line.strip()) for line in running if line.endswith("/Herdr.app/Contents/MacOS/Herdr"))
+    for binary in dict.fromkeys(paths):
+        if binary.parts[-3:] != ("Contents", "MacOS", "Herdr"):
+            continue
+        bundle = binary.parents[2]
+        print("Desktop bundle", bundle)
+        if os.access(bundle.parent, os.W_OK | os.X_OK):
+            print("Desktop update directory writable", bundle.parent)
+        else:
+            print("Desktop updates blocked by directory permissions", bundle.parent)
+            print("Use the official installer for ~/Applications, then open that copy.")
+        if bundle.with_name(bundle.name + ".new.noindex").exists():
+            print("Staged desktop update beside", bundle)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume"])
@@ -469,6 +489,7 @@ def main():
         if args.action == "doctor":
             for cmd in ["herdr-app", "hc", "jq", "codex", "claude", "swiftc"]:
                 print(cmd, shutil.which(cmd) or "unavailable")
+            desktop_updates()
             print("Installed", old.get("version", "none"))
             print("Configuration", options())
             print("Scheduled updates paused", (DATA / "paused").exists())

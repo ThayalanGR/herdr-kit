@@ -43,6 +43,23 @@ class KitTest(unittest.TestCase):
         self.assertEqual(bool(result.returncode), fail, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
+    def test_desktop_updates(self):
+        launcher = self.bin / "herdr-app"
+        bundle = self.home / "Applications/Herdr.app"
+        binary = bundle / "Contents/MacOS/Herdr"
+        binary.parent.mkdir(parents=True)
+        launcher.rename(binary)
+        launcher.symlink_to(binary)
+        self.assertIn("Desktop update directory writable", self.call(KIT, "doctor"))
+        bundle.with_name("Herdr.app.new.noindex").mkdir()
+        self.assertIn("Staged desktop update", self.call(KIT, "doctor"))
+        if os.getuid() != 0:
+            bundle.parent.chmod(0o500)
+            try:
+                self.assertIn("Desktop updates blocked", self.call(KIT, "doctor"))
+            finally:
+                bundle.parent.chmod(0o700)
+
     def test_lifecycle(self):
         self.call(KIT, "plan")
         self.assertFalse(self.layout.exists())

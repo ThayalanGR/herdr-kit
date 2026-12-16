@@ -42,7 +42,7 @@ Auto options accept true or false. Set `models` to a map of template names to lo
 
 ## Maintenance
 
-- `herdr-kit doctor` reports dependencies, services and managed file drift.
+- `herdr-kit doctor` checks desktop update permissions, staged updates, dependencies, services and managed file drift.
 - `herdr-kit check` verifies a newer published version. `herdr-kit update` installs it.
 - `herdr-kit rollback` restores the previous managed installation and pauses scheduled updates. Use `herdr-kit resume` when ready.
 - Switch back to the stock layout before `herdr-kit uninstall`. Notes, personal configuration and update trust remain on disk.
