@@ -6,7 +6,7 @@ An independent macOS toolkit for people who use Herdr with coding agents. Write 
 
 Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.20 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
 
-Extract the release archive, open its directory in Terminal and choose one install command.
+Download the tar.gz asset from [Releases](https://github.com/ThayalanGR/herdr-kit/releases/latest). Extract the release archive, open its directory in Terminal and choose one install command.
 
 ```sh
 ./install.command           # local install
@@ -48,3 +48,7 @@ Auto options accept true or false. Set `models` to a map of template names to lo
 - Switch back to the stock layout before `herdr-kit uninstall`. Notes, personal configuration and update trust remain on disk.
 
 Develop in the checkout. Run `bash tests/check.sh`, then `./herdr-kit plan` and `./herdr-kit install` from the checkout. Installed files are managed copies. [Operations and releases](docs/operations.md) · [Audit](docs/audit.md) · [Notices](NOTICE)
+
+## License
+
+[Apache 2.0](LICENSE). See [NOTICE](NOTICE) and the [icon licenses](LICENSE.icons).

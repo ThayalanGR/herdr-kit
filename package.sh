@@ -12,7 +12,7 @@ if [[ -n "${PUBLIC_KEY:-}" ]]; then
   extra=(--add-file=dist/release.pub --add-file=dist/release.origin)
 fi
 git archive --prefix="herdr-kit-$version/" ${extra[@]+"${extra[@]}"} --format=tar.gz -o "dist/$archive" HEAD -- \
-  VERSION LICENSE.herdr LICENSE.icons NOTICE README.md docs defaults.json preferences.json layout.json \
+  VERSION LICENSE LICENSE.icons NOTICE README.md docs defaults.json preferences.json layout.json \
   bin bridge mods skills templates herdr-kit install.command
 cd dist
 if [[ -f release.pub ]]; then unlink release.pub; unlink release.origin; fi

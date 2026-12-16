@@ -24,7 +24,7 @@ Set updates to true in config.json and run `herdr-kit install` to schedule check
 
 ## Maintainer release checklist
 
-1. Confirm source rights, icon notices and the license before public distribution. Use a personal repository with protected main and release tags. Configure Actions variable RELEASE_SSH_PUBLIC_KEY with the Ed25519 public key type and base64 value only.
+1. Retain the Apache 2.0 license and the upstream notices. Use a personal repository with protected main and release tags. Configure Actions variable RELEASE_SSH_PUBLIC_KEY with the Ed25519 public key type and base64 value only.
 2. Update VERSION using stable major.minor.patch numbering. Run tests/check.sh and the Mac install smoke test. Commit on a feature branch, review and integrate into main.
 3. Sign an annotated vX.Y.Z tag locally with the matching SSH signing key. Publishing that tag triggers the workflow. The key stays on the maintainer device.
 4. Actions tests on macOS, verifies the tag and main ancestry, builds the archive and checksum, creates the GitHub release and marks the same tag object as published-vX.Y.Z. If marking fails, verify the existing release before restoring the marker.
