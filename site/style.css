@@ -105,11 +105,12 @@ pre { overflow: auto; padding: 10px; border: 1px solid var(--line); border-radiu
   .capture img { width: 100%; height: 100%; object-fit: cover; object-position: right top; }
   #workspace-notes img { transform: scale(1.7); transform-origin: right top; }
   #workspace-review img { object-position: 39% top; transform: scale(1.38); transform-origin: 2% top; }
-  #workspace-usage img, #workspace-awake img { object-position: 58% top; transform: scale(2.1); transform-origin: 58% top; }
+  #workspace-usage img { object-position: 60% bottom; transform: scale(2.1); transform-origin: 60% bottom; }
+  #workspace-awake img { object-position: 100% bottom; transform: scale(2.14); transform-origin: 100% bottom; }
   #workspace-settings img { object-position: center; }
   figcaption { font-size: .92rem; }
   .enlarged { overflow: auto; max-width: 96vw; }
   .enlarged img { max-width: none; height: 76dvh; }
-  .enlarged img[src$="settings.webp"] { height: min(76dvh, 110vw); }
+  .enlarged img[src$="settings.webp"] { height: min(76dvh, 140vw); }
   summary span { display: block; margin: 3px 0 0 18px; }
 }
