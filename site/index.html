@@ -101,18 +101,17 @@
             <ol>
               <li>Open Herdr once with a stock main layout. Check that the Herdr CLI is on PATH and Python is 3.9 or newer. Install <code>jq</code> if you use Hybrid.</li>
               <li>Download the <code>.tar.gz</code> from the <a href="https://github.com/ThayalanGR/herdr-kit/releases/latest">latest GitHub release</a>. Extract it and open the extracted folder in Terminal.</li>
-              <li>Run the local installer, or choose the packaged release option for daily signed updates.</li>
+              <li>Choose one command below. For daily updates, first run <code>ssh-keygen -lf release.pub</code> and compare the fingerprint with the maintainer’s key through a separate trusted channel. Signed updates require Git with SSH signature support and OpenSSH.</li>
             </ol>
             <pre><code>./install.command          # local install
 ./install.command --ota    # install with daily signed updates</code></pre>
-            <p>Before enabling automatic updates, verify the release signing key fingerprint through a separate trusted channel. Signed updates require Git with SSH signature support and OpenSSH.</p>
             <p>In Herdr, open the layout switcher with <kbd>⌘⇧L</kbd> and select <strong>Herdr Kit</strong>.</p>
           </div>
         </details>
         <details id="configuration">
           <summary>Configuration <span>Features, preferences and updates</span></summary>
           <div class="doc-content">
-            <p>In version 0.2.1 or later, click the stacked layers icon at the bottom right. You can also search for <strong>Herdr Kit Settings</strong> in Herdr’s command palette to manage features and updates. For CLI setup, put overrides in <code>~/.config/herdr-kit/config.json</code> and run <code>herdr-kit install</code>. CLI examples assume <code>~/.local/bin</code> is on PATH.</p>
+            <p>In version 0.2.1 or later, click the stacked layers icon at the bottom right. You can also search for <strong>Herdr Kit Settings</strong> in Herdr’s command palette to manage features and updates. The Features page lists missing tools. Install the ones you need and choose <strong>Reload status</strong>. For CLI setup, put overrides in <code>~/.config/herdr-kit/config.json</code> and run <code>herdr-kit install</code>. CLI examples assume <code>~/.local/bin</code> is on PATH.</p>
             <pre><code>{"hybrid": false, "claude_usage": true}</code></pre>
             <dl class="definitions">
               <dt>On by default</dt><dd>Notes, Notes shortcuts, Keep Awake, and top-right toasts.</dd>
@@ -129,7 +128,7 @@
             <dl class="definitions">
               <dt>The layout or widgets are missing</dt><dd>Choose Herdr Kit with <kbd>⌘⇧L</kbd>. Run <code>herdr-kit doctor</code> to check dependencies, services, permissions, and managed file drift.</dd>
               <dt>You already customized Herdr</dt><dd>From the extracted folder, run <code>./herdr-kit plan</code> to see proposed changes. Review <code>./herdr-kit plan --adopt</code> before adopting existing files. Back up personal notes separately.</dd>
-              <dt>You need to update or roll back</dt><dd>Use Kit Settings or run <code>herdr-kit check</code> and <code>herdr-kit update</code>. <code>herdr-kit rollback</code> restores one previous managed installation and pauses scheduled updates. Use <code>herdr-kit resume</code> to resume them.</dd>
+              <dt>You need to update or roll back</dt><dd>Update checks and installs require a trusted release source. After a plain install, follow the <a href="#quickstart">Quickstart</a> steps for signed updates. Then use Kit Settings or run <code>herdr-kit check</code> and <code>herdr-kit update</code>. <code>herdr-kit rollback</code> restores one previous managed installation and pauses scheduled updates. Use <code>herdr-kit resume</code> to resume them.</dd>
               <dt>You want to remove the kit</dt><dd>Turn off lid-closed mode if enabled, switch back to the stock layout and run <code>herdr-kit uninstall</code>. Personal notes, configuration and update trust remain on disk.</dd>
             </dl>
           </div>

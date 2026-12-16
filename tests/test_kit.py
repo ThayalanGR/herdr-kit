@@ -154,6 +154,7 @@ class KitTest(unittest.TestCase):
         before = json.loads(self.call(panel, "panel", "status"))
         self.assertEqual(before["config"]["hybrid"], "auto")
         self.assertTrue(before["enabled"]["hybrid"])
+        self.assertTrue({"hc", "jq", "codex", "claude"}.issubset(before["tools"]))
         self.assertFalse(before["trusted"])
         self.assertFalse(before["rollback"])
         applied = json.loads(self.call(panel, "panel", "apply", '{"notes":false,"hybrid":false}'))

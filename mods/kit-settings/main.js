@@ -16,10 +16,27 @@ const FEATURES = [
     ["tab_titles", "Claude tab titles", "Let Claude Code hooks rename the active tab."],
   ]],
   ["Integrations", [
-    ["apple_suggestions", "Apple Intelligence suggestions", "Build the local Notes helper on a compatible Mac."],
+    ["apple_suggestions", "Apple Intelligence suggestions", "Requires Apple Intelligence and a compatible macOS SDK."],
     ["bridge", "Legacy protocol bridge", "Run the local adapter for protocol 22 clients."],
   ]],
 ];
+
+const REQUIREMENTS = {
+  codex_usage: ["codex"],
+  claude_usage: ["jq", "claude"],
+  hybrid: ["hc", "jq"],
+  tab_titles: ["hc", "jq"],
+  apple_suggestions: ["swiftc"],
+  bridge: ["hc"],
+};
+
+const TOOLS = {
+  codex: "Codex CLI",
+  claude: "Claude Code",
+  hc: "Herdr Core (hc)",
+  jq: "jq",
+  swiftc: "Xcode with Swift (swiftc)",
+};
 
 const BUSY = {
   status: "Reading settings…",
@@ -65,6 +82,7 @@ export default class KitSettings extends View {
     this.handle = cx.focus_handle();
     this.page = "features";
     this.status = null;
+    this.tools = null;
     this.changes = {};
     this.pending = null;
     this.confirm = null;
@@ -75,7 +93,7 @@ export default class KitSettings extends View {
   }
 
   run(action, cx) {
-    if (this.pending) return;
+    if (this.pending || (action === "apply" && this.hasBlockedChanges())) return;
     this.pending = action;
     this.confirm = null;
     this.error = "";
@@ -87,6 +105,7 @@ export default class KitSettings extends View {
         for (const key of Object.keys(this.changes)) {
           if (this.changes[key] === this.status.config[key]) delete this.changes[key];
         }
+        this.tools = Array.isArray(this.status.tools) ? new Set(this.status.tools) : null;
       } catch (error) {
         this.error = (error.message || String(error)).trim().slice(0, 360);
       } finally {
@@ -101,6 +120,24 @@ export default class KitSettings extends View {
     if (value === this.status.config[key]) delete this.changes[key];
     else this.changes[key] = value;
     cx.notify();
+  }
+
+  value(key) {
+    return this.changes[key] ?? this.status.config[key];
+  }
+
+  missing(key) {
+    return this.tools ? (REQUIREMENTS[key] ?? []).filter(tool => !this.tools.has(tool)) : [];
+  }
+
+  blocked(key) {
+    if (this.value(key) !== true) return false;
+    if (key === "apple_suggestions" && !this.value("notes")) return this.changes[key] === true;
+    return this.missing(key).length > 0;
+  }
+
+  hasBlockedChanges() {
+    return Object.keys(REQUIREMENTS).some(key => this.blocked(key));
   }
 
   ask(action) {
@@ -121,7 +158,7 @@ export default class KitSettings extends View {
 
   setting(t, [key, name, detail, auto]) {
     const changed = Object.prototype.hasOwnProperty.call(this.changes, key);
-    const value = this.changes[key] ?? this.status.config[key];
+    const value = this.value(key);
     const disabled = Boolean(this.pending) ||
       (key === "updates" && !this.status.trusted && !this.status.config.updates);
     const label = div().font_semibold().child(name);
@@ -139,13 +176,32 @@ export default class KitSettings extends View {
         .child(h_flex().w(27).h(15).flex_none().p(2).items_center().rounded(8)
           .bg(value ? t.accent : t.border).when(value, el => el.justify_end())
           .child(div().size(11).rounded(6).bg(value ? t.accent_foreground : t.muted)));
-    const detailText = auto && this.status.config[key] === "auto"
-      ? `${detail} Auto is currently ${this.status.enabled[key] ? "on" : "off"}.`
-      : detail;
+    const missing = this.missing(key);
+    const notesOff = key === "apple_suggestions" && !this.value("notes");
+    const blocked = this.blocked(key);
+    let requirement = "";
+    if (notesOff) {
+      requirement = blocked ? "Turn on Notes or switch suggestions off." : "Turn on Notes to use suggestions.";
+    } else if (missing.length) {
+      const install = `Install ${missing.map(tool => TOOLS[tool]).join(" and ")}, then reload status.`;
+      requirement = blocked ? `${install} Or choose ${auto ? "Auto or Off" : "Off"}.` : install;
+    } else if (key === "hybrid" && this.tools && !this.tools.has("codex") && !this.tools.has("claude")) {
+      requirement = "Install Codex CLI or Claude Code for handoff templates.";
+    }
+    let detailText = detail;
+    if (auto && value === "auto") {
+      const enabled = this.status.enabled[key];
+      detailText += ` Currently ${enabled ? "on" : "off"}.`;
+      if (this.tools && enabled === Boolean(missing.length)) {
+        detailText += ` Auto will turn ${enabled ? "off" : "on"} when applied.`;
+      }
+    }
     return h_flex().gap(12).items_center().justify_between().px(12).py(9).flex_none()
       .border_t(1).border_color(t.border).when(changed, el => el.bg(t.hover))
       .child(v_flex().flex_1().min_w(0).gap(2).child(label)
-        .child(div().text_size(12).text_color(t.muted).child(detailText)))
+        .child(div().text_size(12).text_color(t.muted).child(detailText))
+        .when(Boolean(requirement), el => el.child(div().text_size(12)
+          .text_color(blocked ? t.blocked : t.working).child(requirement))))
       .child(control);
   }
 
@@ -205,6 +261,7 @@ export default class KitSettings extends View {
     }
     const busy = Boolean(this.pending);
     const count = Object.keys(this.changes).length;
+    const blocked = count > 0 && this.hasBlockedChanges();
     const root = v_flex().id("kit-settings").role("dialog").accessibility_label("Herdr Kit Settings")
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (e.key === "escape") {
@@ -240,9 +297,14 @@ export default class KitSettings extends View {
       const pages = [["features", "Features"], ["updates", "Updates"]];
       root.child(h_flex().px(18).pt(10).gap(6).flex_none().children(pages.map(([page, label]) =>
         button(t, `page-${page}`, label, () => { this.page = page; }, { selected: this.page === page }))));
-      body.children(this.page === "features"
-        ? FEATURES.map(([title, rows]) => this.group(t, title, rows.map(row => this.setting(t, row))))
-        : this.updates(t, count > 0));
+      if (this.page === "features") {
+        if (!this.tools && !busy) body.child(div().role("status").text_size(12).text_color(t.working)
+          .child("Could not check optional tools. Reload status to retry."));
+        body.children(FEATURES.map(([title, rows]) =>
+          this.group(t, title, rows.map(row => this.setting(t, row)))));
+      } else {
+        body.children(this.updates(t, count > 0));
+      }
     } else if (this.error) {
       body.child(div().text_color(t.muted).child("Reload to retry reading your local installation."));
     }
@@ -253,9 +315,10 @@ export default class KitSettings extends View {
     }
     return root.child(body)
       .child(h_flex().flex_none().px(18).py(11).gap(8).items_center().border_t(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).text_size(12).text_color(count ? t.accent : t.muted)
-          .child(count ? `${count} pending ${count === 1 ? "change" : "changes"}` : this.status ? "All changes applied" : ""))
+        .child(div().flex_1().min_w(0).text_size(12).text_color(blocked ? t.blocked : count ? t.accent : t.muted)
+          .child(blocked ? "Resolve requirements in Features" : count ? `${count} pending ${count === 1 ? "change" : "changes"}`
+            : this.status ? "All changes applied" : ""))
         .child(button(t, "reload", "Reload status", cx => this.run("status", cx), { disabled: busy }))
-        .child(button(t, "apply", "Apply changes", cx => this.run("apply", cx), { primary: true, disabled: busy || !count })));
+        .child(button(t, "apply", "Apply changes", cx => this.run("apply", cx), { primary: true, disabled: busy || !count || blocked })));
   }
 }

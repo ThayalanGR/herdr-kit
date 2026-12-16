@@ -10,7 +10,7 @@ An independent macOS toolkit for people who use Herdr with coding agents. Write 
 
 Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.21 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
 
-Download the tar.gz asset from [Releases](https://github.com/ThayalanGR/herdr-kit/releases/latest). Extract the release archive, open its directory in Terminal and choose one install command.
+Download the tar.gz asset from [Releases](https://github.com/ThayalanGR/herdr-kit/releases/latest). Extract the release archive, open its directory in Terminal and choose one install command. For daily updates, run `ssh-keygen -lf release.pub` and compare the fingerprint with the maintainer’s key through a separate trusted channel before using `--ota`.
 
 ```sh
 ./install.command           # local install
@@ -23,11 +23,15 @@ For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit
 
 ## Settings
 
-Click the stacked layers icon at the bottom right of the Herdr Kit layout, or open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Review your feature choices and apply them together. The panel checks dependencies and existing files before saving. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
+Click the stacked layers icon at the bottom right of the Herdr Kit layout, or open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Review missing tools under Features, install what you need, then choose **Reload status** and apply your changes. The panel checks dependencies and existing files before saving. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
 
 Claude and Codex share the status bar. When space is tight, the meters hide countdowns and secondary details first. Click either meter to see the full breakdown.
 
-Use the update controls to check for a signed version, install it, or roll back one installation. Rolling back to a version before 0.2.0 removes the settings panel. The CLI remains available.
+Update checks and installs require a trusted release source. A plain install skips this step. To enable signed updates later, verify the release key and run `./install.command --ota` from the release folder. Rollback works locally. Rolling back to a version before 0.2.0 removes the settings panel. The CLI remains available.
+
+## Agent handoffs
+
+With Hybrid enabled, run `hc-visible --handoff review . "Review the current changes"` inside a Herdr terminal. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
 
 ## Options
 

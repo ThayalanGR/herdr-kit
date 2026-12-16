@@ -463,6 +463,16 @@ def rollback(old):
     (DATA / "paused").touch()
 
 
+def available_tools():
+    tools = [cmd for cmd in ("hc", "jq", "codex", "claude") if shutil.which(cmd)]
+    swift = shutil.which("swiftc")
+    # The macOS launcher can exist without an installed compiler.
+    if swift and (swift != "/usr/bin/swiftc" or
+                  subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True).returncode == 0):
+        tools.append("swiftc")
+    return tools
+
+
 def panel(args):
     action = args.operation or "status"
     changes = json.loads(args.changes)
@@ -501,7 +511,7 @@ def panel(args):
     require(isinstance(user, dict), "Expected an object in config.json")
     config = {**read(ROOT / "defaults.json"), **user}
     print(json.dumps(dict(version=state["version"], config=config, enabled=state["features"],
-                          available=available, paused=(DATA / "paused").exists(), rollback=PREVIOUS.is_file(),
+                          tools=available_tools(), available=available, paused=(DATA / "paused").exists(), rollback=PREVIOUS.is_file(),
                           trusted=all((CONFIG.parent / key).is_file() for key in ("origin", "allowed_signers")),
                           message=messages[action])))
 
