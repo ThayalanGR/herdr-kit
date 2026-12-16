@@ -38,7 +38,7 @@ hc-visible "$child" "$repo" codex-implementer "Hybrid folder: $D. Read brief.md,
 hc wait --children all
 ```
 
-Pick the lightest capable template and effort. Store the returned address, space and tab. Every delegated agent gets a visible tab. The launcher verifies parent, first message and tab membership, then returns focus. If it reports trouble inspect `hc get`, `hc read` and `herdr-app ls` before retrying. Never start a duplicate or auto-accept a startup dialog. For user takeover, use `hc-visible --handoff NAME DIRECTORY "task"`. It defaults to `codex-lead`. Pass a lighter template explicitly if it clearly fits. Tell the user where to find the tab.
+Pick the lightest capable template and effort. Store the returned address, space and tab. Every delegated agent gets a visible tab. The launcher opens the verified child in a tab and restores focus while Herdr waits for agent readiness. A visible tab alone does not confirm delivery. Wait for the launcher to finish and check its exit status. If it reports trouble inspect `hc get`, `hc read` and `herdr-app ls` before retrying. Never start a duplicate or auto-accept a startup dialog. For user takeover, use `hc-visible --handoff NAME DIRECTORY "task"`. It defaults to `codex-lead`. Pass a lighter template explicitly if it clearly fits. Tell the user where to find the tab.
 
 Report meaningful milestones. One wait per tool call. A message can arrive before done. Inspect reports and verify the result file and notes. Keep working on independent tasks while helpers run.
 

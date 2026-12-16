@@ -53,32 +53,116 @@ if [[ $mode == worker ]]; then
     task="$task Do not start other agents."
   fi
 fi
-reply=$("$hc" run --json "${lifetime[@]}" --label "hybrid.owner=$parent" --label "hybrid.mode=$mode" --name "$name" --cwd "$folder" "$role" "$task")
-id=$("$jq" -er '.address | select(test("^t[0-9a-z]+$"))' <<<"$reply")
+# hc run --bg still waits for first-message delivery. Show the terminal during startup.
+reply=$(mktemp "${TMPDIR:-/tmp}/hc-visible.XXXXXXXXXX")
+trap 'unlink "$reply"' EXIT
+token=${reply##*/}
+"$hc" run --json "${lifetime[@]}" --label "hybrid.owner=$parent" --label "hybrid.mode=$mode" \
+  --label "hybrid.launch=$token" --name "$name" --cwd "$folder" "$role" "$task" >"$reply" &
+launcher=$!
+id=
+delay=0.1
+while :; do
+  if ! kill -0 "$launcher" 2>/dev/null; then delay=0; fi
+  # A failed launch can share its name with an unrelated, already running terminal.
+  if id=$("$hc" get "$name" 2>/dev/null | "$jq" -er --arg token "$token" --arg parent "$parent" --arg name "$name" '
+    select(.labels["hybrid.launch"]==$token and .parent==$parent and .name==$name and .state=="live") |
+    .address | select(test("^t[0-9a-z]+$"))'); then
+    break
+  fi
+  [[ $delay != 0 ]] || break
+  sleep "$delay"
+  case $delay in
+    0.1) delay=0.2 ;;
+    0.2) delay=0.5 ;;
+    *) delay=1 ;;
+  esac
+done
+if [[ -z $id ]]; then
+  wait "$launcher" || true
+  echo "Could not verify a new terminal for $name. Inspect hc ls before retrying." >&2
+  exit 1
+fi
 echo "Started $name ($id) under $parent" >&2
 trap 'echo "Inspect hc get $id and hc read $id before retrying. Do not start another copy." >&2' ERR
-child=$("$hc" get "$id")
-"$jq" -e --arg parent "$parent" --arg name "$name" '.parent==$parent and .name==$name and .state=="live"' <<<"$child" >/dev/null
-# terminal.keep attaches to the selected space, which can change during startup.
-target=$(parent_space)
-space=$("$jq" -er .id <<<"$target")
-previous=$("$jq" -er .tab <<<"$target")
-original=$("$app" status | "$jq" -er .space)
-if [[ "$original" != "$space" ]]; then
-  "$app" do space.select --id "$space" >/dev/null
-fi
-[[ $("$app" status | "$jq" -er .space) == "$space" ]]
-opened=$("$app" do terminal.keep --terminal "$id" --place tab)
-tab=$("$jq" -er '.tab | select(length>0)' <<<"$opened")
-if [[ "$previous" != "$tab" && "$("$app" status | "$jq" -r '.tab')" == "$tab" ]]; then
-  "$app" do tab.select --id "$previous" >/dev/null
-  if [[ "$original" != "$space" && "$("$app" status | "$jq" -r '.tab')" == "$previous" ]]; then
+# Selection commands can return before the new frame is visible.
+await_selection() {
+  local field=$1 expected=$2 delay
+  for delay in 0 0.05 0.1 0.2 0.4 0.8; do
+    if [[ $delay != 0 ]]; then sleep "$delay"; fi
+    if "$app" status | "$jq" -e --arg field "$field" --arg expected "$expected" '.[$field]==$expected' >/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+restore_space() {
+  if [[ "$original" != "$space" ]] && "$app" status | "$jq" -e --arg s "$space" --arg t "$previous" \
+    '.space==$s and .tab==$t' >/dev/null; then
     "$app" do space.select --id "$original" >/dev/null
+    await_selection space "$original"
   fi
+}
+attach_tab() {
+  local delay opened
+  # Core can report the child a frame before the desktop learns about it.
+  for delay in 0 0.1 0.2 0.4 0.8 1.6; do
+    if [[ $delay != 0 ]]; then sleep "$delay"; fi
+    [[ $("$app" status | "$jq" -er .space) == "$space" ]] || return 1
+    if opened=$("$app" do terminal.keep --terminal "$id" --place tab); then
+      "$jq" -er '.tab | select(length>0)' <<<"$opened"
+      return
+    fi
+    "$jq" -e '(.error // "") | startswith("no running terminal ")' <<<"$opened" >/dev/null || break
+    "$hc" get "$id" | "$jq" -e --arg token "$token" '
+      .state=="live" and .labels["hybrid.launch"]==$token and (.labels["herdr.tab"]|not)' >/dev/null || break
+  done
+  echo "$opened" >&2
+  return 1
+}
+for attempt in 1 2; do
+  target=$(parent_space)
+  space=$("$jq" -er .id <<<"$target")
+  previous=$("$jq" -er .tab <<<"$target")
+  original=$("$app" status | "$jq" -er .space)
+  if [[ "$original" != "$space" ]]; then
+    "$app" do space.select --id "$space" >/dev/null
+    await_selection space "$space"
+  fi
+  if ! tab=$(attach_tab); then
+    restore_space
+    echo "Could not attach $id. Inspect hc read $id before retrying." >&2
+    exit 1
+  fi
+  await_selection tab "$tab" || true
+  # A concurrent space change can redirect terminal.keep. Only undo our own single-pane attachment.
+  attached=$("$app" ls | "$jq" -ec --arg id "$id" --arg tab "$tab" '
+    .spaces[] as $s | $s.tabs[] | select(.id==$tab and [.terminals[].terminal]==[$id]) |
+    {space:$s.name,tab:.name,terminal:$id,space_id:$s.id}')
+  if [[ $("$jq" -r .space_id <<<"$attached") != "$space" ]]; then
+    [[ $attempt == 1 ]]
+    "$hc" get "$id" | "$jq" -e --arg token "$token" --arg tab "$tab" '
+      .labels["hybrid.launch"]==$token and .labels["herdr.tab"]==$tab and (.labels["herdr.pinned"]|not)' >/dev/null
+    "$app" do terminal.park --terminal "$id" >/dev/null
+    continue
+  fi
+  if [[ "$previous" != "$tab" && $("$app" status | "$jq" -r .tab) == "$tab" ]]; then
+    "$app" do tab.select --id "$previous" >/dev/null
+    await_selection tab "$previous" || true
+  fi
+  restore_space
+  [[ $(parent_space | "$jq" -r .id) == "$space" ]]
+  "$jq" -c 'del(.space_id)' <<<"$attached"
+  break
+done
+if [[ ! -s $reply ]]; then
+  echo "$name is visible. Waiting for the first message. Check the tab for startup prompts." >&2
 fi
-"$app" ls | "$jq" -ec --arg id "$id" --arg tab "$tab" --arg space "$space" --arg p "$parent" '
-  .spaces[] | select(.id==$space and any(.tabs[].terminals[]; .terminal==$p)) as $s |
-  $s.tabs[] | select(.id==$tab and any(.terminals[]; .terminal==$id)) |
-  {space:$s.name,tab:.name,terminal:$id}'
+wait "$launcher"
+"$jq" -e --arg id "$id" '.address==$id' "$reply" >/dev/null
+if ! "$jq" -e '.first_message.sent == true' "$reply" >/dev/null; then
+  reason=$("$jq" -r '.first_message.reason // "delivery unconfirmed"' "$reply")
+  echo "Task delivery failed for $name ($id): $reason. Inspect hc read $id before retrying." >&2
+  exit 1
+fi
 "$hc" get "$id" | "$jq" -ec --arg tab "$tab" 'select(.labels["herdr.tab"]==$tab and .keep==true and .state=="live" and .status.app!=null) | {parent,notify,status}'
-"$jq" -e '.first_message.sent == true' <<<"$reply" >/dev/null
