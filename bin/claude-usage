@@ -1,0 +1,36 @@
+#!/bin/sh
+export PATH="$HOME/.local/bin:$HOME/.volta/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+umask 077
+# Claude plan usage as one JSON line, for the Herdr footer. Same endpoint Claude Code's /usage reads.
+# The endpoint rate-limits (429 + retry-after), so: shared 5-min cache, honour retry-after,
+# and on any failure print the last good numbers marked stale instead of an error.
+JQ="$(command -v jq)"
+dir="$HOME/.cache/claude-usage"; mkdir -p "$dir"
+cache="$dir/last.json"; until_f="$dir/backoff-until"
+now=$(date +%s)
+age() { [ -f "$1" ] && echo $(( now - $(stat -f %m "$1") )) || echo 999999; }
+stale() { if [ -f "$cache" ]; then "$JQ" -c --arg e "$1" '. + {stale: $e}' "$cache"; else echo "{\"error\":\"$1\"}"; fi; }
+
+[ "$(age "$cache")" -lt 300 ] && { cat "$cache"; exit 0; }
+[ -f "$until_f" ] && [ "$now" -lt "$(cat "$until_f")" ] && { stale "rate limited"; exit 0; }
+
+tok=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null | "$JQ" -r '.claudeAiOauth.accessToken // empty')
+[ -n "$tok" ] || { stale "not signed in"; exit 0; }
+hdr="$dir/headers.$$"; body="$dir/body.$$"
+code=$(printf 'Authorization: Bearer %s\n' "$tok" | curl -q -s -m 8 -D "$hdr" -o "$body" -w '%{http_code}' https://api.anthropic.com/api/oauth/usage \
+  -H @- -H "anthropic-beta: oauth-2025-04-20")
+if [ "$code" = 200 ] && "$JQ" -c 'def t: if . == null then null else sub("\\.[0-9]+";"") | sub("\\+00:00$";"Z") | fromdateiso8601 end;
+    def money(m): if m == null then null else (m.amount_minor / pow(10; m.exponent)) end;
+    {s: .five_hour.utilization, sr: (.five_hour.resets_at | t), w: .seven_day.utilization, wr: (.seven_day.resets_at | t),
+     limits: [ .limits[]? | {kind, group, label: (if .kind=="session" then "5-hour session" elif .kind=="weekly_all" then "Weekly · all models" elif .scope.model.display_name then "Weekly · \(.scope.model.display_name)" else .kind end),
+               pct: (.percent_precise // .percent), severity, active: .is_active, reset: (.resets_at | t)} ],
+     shares: [ .weekly_scoped_shares[]? ],
+     credits: (if .spend then {enabled: .spend.enabled, used: money(.spend.used), limit: money(.spend.limit), currency: .spend.used.currency, pct: .spend.percent, severity: .spend.severity, reached: (.extra_usage.spend_limit_reached // false), note: .spend.disclaimer} else null end),
+     fetched: now | floor}' "$body" > "$cache.$$"; then
+  mv "$cache.$$" "$cache"; rm -f "$until_f"; cat "$cache"
+else
+  ra=$(awk 'tolower($1)=="retry-after:"{print $2+0}' "$hdr"); [ -n "$ra" ] && [ "$ra" -gt 0 ] || ra=300
+  echo $(( now + ra )) > "$until_f"
+  rm -f "$cache.$$"; [ "$code" = 429 ] && stale "rate limited" || stale "usage unavailable"
+fi
+rm -f "$hdr" "$body"

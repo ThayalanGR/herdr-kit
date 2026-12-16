@@ -1,0 +1,36 @@
+#!/bin/sh
+# Keep-awake controls for the Herdr footer (and the terminal).
+#   awake status                      -> one JSON line
+#   awake caffeinate on [minutes]     -> keep the Mac awake (lid OPEN); no minutes = until turned off
+#   awake caffeinate off
+#   awake lid on|off                  -> keep running with the lid CLOSED (pmset disablesleep; admin needed)
+# Lid mode asks for the admin password in a macOS dialog when there is no terminal (Herdr app).
+umask 077
+D="$HOME/.cache/awake"; mkdir -p "$D"; PID="$D/caffeinate.pid"; UNTIL="$D/caffeinate.until"
+caf_on() {
+    [ -s "$PID" ] || return 1
+    pid=$(cat "$PID")
+    case $pid in *[!0-9]*|"") return 1;; esac
+    [ "$(ps -p "$pid" -o comm= | sed 's|.*/||')" = caffeinate ]
+}
+lid_on() { pmset -g | grep -q 'SleepDisabled[[:space:]]*1'; }
+admin() { # run "$1" as root: passwordless sudo rule first (/etc/sudoers.d/lid-awake), then a terminal sudo, else a macOS dialog
+  if sudo -n $1 2>/dev/null; then return 0
+  elif [ -t 0 ]; then sudo $1
+  else osascript -e "do shell script \"$1\" with administrator privileges" >/dev/null; fi; }
+case "$1 $2" in
+  "status "*|" ")
+    c=false; u=null; caf_on && { c=true; [ -s "$UNTIL" ] && u=$(cat "$UNTIL"); }
+    l=false; lid_on && l=true
+    printf '{"caffeinate":{"on":%s,"until":%s},"lid":{"on":%s}}\n' "$c" "$u" "$l" ;;
+  "caffeinate on")
+    case $3 in *[!0-9]*|0*) exit 2;; esac
+    caf_on && kill "$pid" 2>/dev/null
+    if [ -n "$3" ]; then secs=$(( $3 * 60 )); nohup caffeinate -dimsu -t "$secs" >/dev/null 2>&1 & echo $(( $(date +%s) + secs )) > "$UNTIL"
+    else nohup caffeinate -dimsu >/dev/null 2>&1 & : > "$UNTIL"; fi
+    echo $! > "$PID" ;;
+  "caffeinate off") caf_on && kill "$pid"; rm -f "$PID" "$UNTIL" ;;
+  "lid on")  admin "/usr/bin/pmset -a disablesleep 1" ;;
+  "lid off") admin "/usr/bin/pmset -a disablesleep 0" ;;
+  *) echo "usage: awake status | caffeinate on [minutes] | caffeinate off | lid on|off" >&2; exit 2 ;;
+esac

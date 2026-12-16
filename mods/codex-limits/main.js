@@ -1,0 +1,257 @@
+// Codex plan usage: a status-bar segment, and (opened as an overlay) a details card.
+// The bar polls every five minutes. Refresh bypasses a fresh cache.
+import { View, div, image, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { exec, theme, props, shared, setShared, openOverlay, closeOverlay, window, checking, settings } from "herdr";
+
+const KEY = "codex-limits";
+const ICON = (name) => `mods/codex-limits/${name}.svg`;
+const BRAND = "icons/codex.svg";
+const ACCENT = "#648ef2";
+const POPUP = { width: 330, height: 272 };
+const SPAN = { session: 5 * 3600, weekly: 7 * 86400 };
+
+function fetchUsage(cx, self, refresh = false) {
+  if (self.loading) return;
+  self.loading = true;
+  cx.notify();
+  cx.spawn(async (cx) => {
+    let u;
+    try {
+      const command = '"$HOME/.local/bin/codex-usage"' + (refresh ? " --refresh" : "");
+      u = JSON.parse((await exec("/bin/sh", ["-c", command], { timeout: 20000 })).stdout.trim());
+    }
+    catch { u = { error: "usage unavailable" }; }
+    self.loading = false;
+    setShared(KEY, u);
+    cx.notify();
+  });
+}
+
+const now = () => Date.now() / 1000;
+const left = (sec) => {
+  const m = Math.max(0, Math.round((sec - now()) / 60));
+  return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+};
+// The runtime ignores toLocaleString options, so format by hand: "13:09", "Thu 04:29".
+const clock = (sec, withDay) => {
+  const d = new Date(sec * 1000), hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return withDay ? `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${hm}` : hm;
+};
+const pct = (n) => `${n < 10 && n % 1 ? n.toFixed(1) : Math.round(n)}%`;
+const amount = (n, cur) => `${cur === "USD" ? "$" : ""}${n % 1 ? n.toFixed(2) : n}`;
+const creditTitle = (c) => c.limit == null ? "Workspace credits" : "Monthly credit cap";
+const creditLabel = (c) => {
+  if (c.unlimited) return "Unlimited credits";
+  if (c.limit != null) return `${amount(c.used, c.currency)} / ${amount(c.limit, c.currency)}${c.currency === "USD" ? "" : " cr"}`;
+  if (c.balance != null) return `${amount(c.balance, c.currency)} credits left`;
+  if (c.used != null) return `${amount(c.used, c.currency)}${c.currency === "USD" ? "" : " credits"} used`;
+  return "Credits available";
+};
+
+// Limits as the card shows them; older cached results only have s/sr/w/wr.
+function limitsOf(u) {
+  const list = u.limits?.length ? u.limits.map((l) => ({ ...l })) : [
+    { kind: "session", group: "session", label: "5-hour session", pct: u.s, reset: u.sr },
+    { kind: "weekly_all", group: "weekly", label: "Weekly · all models", pct: u.w, reset: u.wr },
+  ].filter((l) => l.pct != null);
+  for (const [i, l] of list.entries()) {
+    l.over = Boolean(l.reset) && l.reset <= now();
+    l.share = (u.shares ?? []).find((s) => s.limit_index === i);
+    const span = SPAN[l.group];
+    l.pace = span && l.reset && !l.over ? Math.min(100, Math.max(0, 100 * (1 - (l.reset - now()) / span))) : null;
+  }
+  return list;
+}
+// The binding limit: the API's active one, else the fullest still-running one.
+function bindingOf(list) {
+  const live = list.filter((l) => !l.over);
+  const pool = live.length ? live : list;
+  return list.find((l) => l.active && !l.over) ?? (pool.length ? pool.reduce((a, b) => ((b.pct ?? 0) > (a.pct ?? 0) ? b : a)) : null);
+}
+
+// amber ≥70% used, red ≥90%; an API severity other than "normal" wins.
+function tone(t, used, severity, stale) {
+  if (stale) return t.dim;
+  if (severity && severity !== "normal") return /warn/i.test(severity) ? t.ansi3 : t.blocked;
+  return used >= 90 ? t.blocked : used >= 70 ? t.ansi3 : null;
+}
+function meter(t, color, used, w, h, pace) {
+  const fill = Math.min(100, Math.max(0, used));
+  return div().relative().w(w).h(h).flex_none().rounded(h / 2).bg(t.border)
+    .when(fill > 0, (el) => el.child(div().h_full().w(`${fill}%`).min_w(h).rounded(h / 2).bg(color)))
+    .when(pace != null, (el) => el.child(div().absolute().top(-2).left(`${pace}%`).ml(-1).w(2).h(h + 4).rounded(1).bg(t.muted)));
+}
+function credState(c, binding) {
+  if (!c?.enabled) return null;
+  const s = c.reached ? "Cap reached" : c.used > 0 ? "In use" : c.limit != null ? "Unused" : null;
+  return { s, hot: c.reached || c.used > 0 || (binding && binding.pct >= 100) };
+}
+
+export default class CodexLimits extends View {
+  init(_props, cx) {
+    this.popup = Boolean(props()?.overlay);
+    this.loading = false;
+    if (checking()) return;
+    if (!this.popup) {
+      cx.timer.every(300000, (cx) => { if (window()?.visible !== false) fetchUsage(cx, this); });
+      fetchUsage(cx, this);
+    }
+    // Countdowns tick by the minute; skip redraws while the window is hidden.
+    cx.timer.every(60000, (cx) => { if (window()?.visible !== false) cx.notify(); });
+  }
+
+  render() {
+    return this.popup ? this.card(theme()) : this.segment(theme());
+  }
+
+  refreshButton(t, size) {
+    return h_flex().id("codex-limits-refresh").size(size + 8).flex_none().items_center().justify_center().rounded(6)
+      .accessibility_label("Refresh Codex usage")
+      .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Refresh usage")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => fetchUsage(cx, this, true))
+      .child(svg(this.loading ? "mods/workspace-chrome/spinner.svg" : ICON("refresh")).size(size).when(this.loading, (s) => s.spin(900)));
+  }
+
+  segment(t) {
+    const u = shared(KEY);
+    const zoom = settings().zoom || 1;
+    const width = (this.footerWidth ?? 0) / zoom;
+    const refresh = width >= 64;
+    const room = width - (refresh ? 36 : 0);
+    const wrap = (pill) => h_flex().id(KEY + "-footer").size_full().min_w(0).items_center().gap(5)
+      .on_size_change(({ width }, cx) => {
+        if (width === this.footerWidth) return;
+        this.footerWidth = width;
+        cx.notify();
+      })
+      .when(refresh, (el) => el.child(div().w(1).h(14).flex_none().mr(3).bg(t.muted)))
+      .child(h_flex().flex_initial().min_w(0).overflow_hidden().child(pill))
+      .when(refresh, (el) => el.child(this.refreshButton(t, 12)));
+    const open = () => openOverlay({ mod: KEY, kind: "popup", ...POPUP });
+    const pill = h_flex().id("codex-limits").h(24).flex_none().whitespace_nowrap().px(5).gap(7).items_center().rounded(6)
+      .text_size(11.5).text_color(t.muted).accessibility_label("Codex plan usage")
+      .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(open)
+      .child(image(BRAND).size(14).flex_none());
+    if (!u || (u.error && !u.limits)) {
+      const message = u?.error ?? "Loading…";
+      return wrap(pill.tooltip(`Codex usage: ${message}`)
+        .when(width >= 164, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(message))));
+    }
+
+    const list = limitsOf(u), b = bindingOf(list);
+    const c = u.credits, cs = credState(c, b);
+    const tip = [
+      ...list.map((l) => `${l.label}: ${pct(l.pct)} used, ${pct(Math.max(0, 100 - l.pct))} left · ${l.over ? "has reset, refreshing" : l.reset ? `resets ${clock(l.reset, l.group !== "session")} (in ${left(l.reset)})` : "reset unavailable"}`),
+      ...(cs ? [`${creditTitle(c)}: ${creditLabel(c)}${c.limit == null ? "" : " used"}`] : []),
+      ...(u.stale ? [`Showing cached numbers: ${u.stale}`] : []),
+      "Click for details",
+    ].join("\n");
+
+    const windows = [
+      ["5h", list.find((l) => l.kind === "session")],
+      ["7d", list.find((l) => l.kind === "weekly_all")],
+    ].filter(([, l]) => l);
+    const creditText = cs ? creditLabel(c) : "";
+    const primary = windows.find(([, l]) => l === b) ?? windows[0];
+    // Measure the natural pill width independently of the reserved Refresh button.
+    const signature = [zoom, u.stale, creditText, ...windows.map(([, l]) => l.over ? "reset" : pct(100 - l.pct))].join("|");
+    if (this.signature !== signature) {
+      this.signature = signature;
+      this.required = {};
+    }
+    const modes = ["full", "timers", "meters", "compact", "percent", "primary", "icon"];
+    const mode = room < 60 ? "icon" : modes.find((name) => name === "icon" || (this.required[name] ?? 0) <= room);
+    const shown = mode === "icon" ? [] : mode === "primary" ? [primary].filter(Boolean) : windows;
+    const showLabel = mode === "full" || mode === "timers" || mode === "meters";
+    const showMeter = showLabel || mode === "compact";
+    const showReset = mode === "full" || mode === "timers";
+    pill.on_size_change(({ width }, cx) => {
+      const needed = Math.ceil(width / zoom);
+      if (this.required[mode] === needed) return;
+      this.required[mode] = needed;
+      if (mode !== "icon" && needed > room) cx.notify();
+    });
+    const group = ([name, l]) => {
+      const col = l.over ? t.dim : tone(t, l.pct, l.severity, u.stale);
+      const remaining = l.over ? "Reset" : `${pct(Math.max(0, 100 - l.pct))}${showLabel ? " left" : ""}`;
+      return h_flex().flex_none().gap(5).items_center().whitespace_nowrap()
+        .when(mode !== "primary", (el) => el.child(div().text_color(t.dim).font_medium().child(name)))
+        .when(showMeter, (el) => el.child(meter(t, col ?? ACCENT, l.over ? 0 : l.pct, 24, 4)))
+        .child(div().text_color(col ?? t.foreground).font_medium().child(remaining))
+        .when(showReset && !l.over && l.reset != null, (el) => el.child(div().text_color(t.dim).child(left(l.reset))));
+    };
+    const ctone = !cs ? null : c.reached ? t.blocked : cs.hot ? t.ansi3 : null;
+    const seg = pill.tooltip(tip)
+      .children(shown.map(group))
+      .when(Boolean(u.stale) && mode !== "icon", (el) => el.child(div().text_color(t.ansi3).child("stale")))
+      .when(Boolean(cs) && mode === "full", (el) => el.child(h_flex().flex_none().gap(5).items_center().text_color(ctone ?? t.dim)
+        .child(div().w(1).h(12).flex_none().bg(t.border))
+        .child(svg(ICON("wallet")).size(12).flex_none())
+        .child(creditText)));
+    return wrap(seg);
+  }
+
+  section(t, title, right) {
+    return h_flex().justify_between().items_center().text_size(10).font_semibold().text_color(t.dim)
+      .child(title.toUpperCase()).when(Boolean(right), (el) => el.child(right));
+  }
+
+  limitRow(t, u, l, binding) {
+    const col = tone(t, l.pct, l.severity, u.stale);
+    const isB = l === binding;
+    const reserve = l.pace == null ? null : l.pace - l.pct;
+    return v_flex().gap(4).px(8).py(6).rounded(6).when(isB, (el) => el.bg(t.hover))
+      .child(h_flex().gap(8).justify_between().items_center()
+        .child(h_flex().gap(5).items_center().min_w(0)
+          .child(div().min_w(0).text_color(t.foreground).font_medium().truncate().child(l.label))
+          .when(isB, (el) => el.child(div().flex_none().px(4).rounded(3).text_size(9.5).font_medium().bg(ACCENT).text_color(t.accent_foreground).child("binding"))))
+        .child(div().flex_none().text_color(col ?? t.foreground).font_semibold().child(`${pct(Math.max(0, 100 - l.pct))} left`)))
+      .child(meter(t, col ?? ACCENT, l.pct, "100%", 4, l.pace))
+      .child(h_flex().gap(8).justify_between().text_size(11).text_color(t.dim)
+        .child(div().min_w(0).truncate().child(`${pct(l.pct)} used` + (reserve == null ? "" : reserve >= 0 ? ` · ${pct(reserve)} reserve` : ` · ${pct(-reserve)} over pace`)))
+        .child(div().flex_none().child(!l.reset ? "" : l.over ? `reset ${clock(l.reset, false)}` : `↻ ${clock(l.reset, l.group !== "session")} · ${left(l.reset)}`)))
+      .when(Boolean(l.share), (el) => el.child(div().text_size(11).text_color(t.dim)
+        .child(`Up to ${l.share.allowance_percent_of_weekly}% of weekly · ${pct(l.share.used_percent_of_weekly)} of weekly used`)));
+  }
+
+  credits(t, u, binding) {
+    const c = u.credits, cs = credState(c, binding);
+    if (!cs) return null;
+    const ctone = c.reached ? t.blocked : cs.hot ? t.ansi3 : null;
+    return v_flex().flex_none().gap(4)
+      .child(div().px(2).child(this.section(t, creditTitle(c), cs.s
+        ? div().px(5).rounded(3).text_size(9.5).font_medium().bg(t.hover).text_color(ctone ?? t.muted).child(cs.s)
+        : null)))
+      .child(v_flex().gap(4).px(8)
+        .child(div().text_size(13).font_semibold().text_color(ctone ?? t.foreground)
+          .child(c.limit == null ? creditLabel(c) : `${amount(c.used, c.currency)} of ${amount(c.limit, c.currency)}${c.currency === "USD" ? "" : " credits"} used`))
+        .when(c.limit != null, (el) => el.child(meter(t, ctone ?? ACCENT, c.pct, "100%", 4))));
+  }
+
+  card(t) {
+    const u = shared(KEY) ?? {};
+    const list = u.error && !u.limits ? [] : limitsOf(u), b = list.length ? bindingOf(list) : null;
+    return v_flex().size_full().p(10).gap(8).text_size(12).bg(t.popover)
+      .child(h_flex().flex_none().justify_between().items_center().px(2)
+        .child(h_flex().gap(6).items_center().child(image(BRAND).size(14).flex_none())
+          .child(div().font_semibold().text_size(13).text_color(t.foreground).child("Codex plan usage")))
+        .child(div().id("codex-limits-close").size(20).flex_none().flex().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => closeOverlay(props().overlay))
+          .child(svg("mods/workspace-chrome/x.svg").size(13))))
+      .when(Boolean(u.error), (el) => el.child(div().px(4).text_color(t.blocked).child(u.error)))
+      .when(!u.error && !u.fetched, (el) => el.child(div().px(4).text_color(t.dim).child("Loading…")))
+      .child(v_flex().id("codex-limits-body").flex_1().min_h(0).gap(8).pr(4).overflow_y_scrollbar()
+        .when(list.length > 0, (el) => el.child(v_flex().flex_none().gap(2)
+          .child(div().px(2).pb(2).child(this.section(t, "Plan limits")))
+          .children(list.map((l) => this.limitRow(t, u, l, b)))))
+        .when(Boolean(u.credits?.enabled), (el) => el.child(div().h(1).mx(2).bg(t.border)).child(this.credits(t, u, b))))
+      .child(h_flex().flex_none().gap(8).justify_between().items_center().px(2).pt(6).pb(2).border_t(1).border_color(t.border).text_size(11)
+        .child(div().flex_1().min_w(0).truncate().text_color(u.stale ? t.ansi3 : t.dim)
+          .child((u.fetched ? `Updated ${clock(u.fetched, false)}` : "Not updated yet") + (u.stale ? ` · cached (${u.stale})` : "")))
+        .child(h_flex().id("codex-limits-refresh-btn").flex_none().gap(5).px(8).py(3).items_center().rounded(5).bg(t.solid).text_color(t.solid_foreground)
+          .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => fetchUsage(cx, this, true))
+          .child(svg(ICON("refresh")).size(11).when(this.loading, (s) => s.spin(900)))
+          .child(this.loading ? "Refreshing…" : "Refresh")));
+  }
+}

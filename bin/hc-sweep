@@ -1,0 +1,50 @@
+#!/bin/bash
+export PATH="$HOME/.local/bin:$HOME/.volta/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+umask 077
+# Collect only a verified worker of this exact Herdr terminal. No arguments lists candidates.
+set -euo pipefail
+hc="$(command -v hc)"
+app="$(command -v herdr-app)"
+jq="$(command -v jq)"
+parent=${HC_TERMINAL_ID:?Run inside a Herdr terminal}
+if [[ $# == 0 ]]; then
+  "$hc" ls --all | "$jq" -c --arg p "$parent" '.terminals[]|select(.parent==$p)|{address,name,state,status,turn}'
+  exit
+fi
+[[ $# == 2 && $1 == --collect && $2 =~ ^t[0-9a-z]+$ && $2 != "$parent" ]] || {
+  echo 'Usage: hc-sweep [--collect tNN]' >&2
+  exit 2
+}
+child=$2
+trap 'echo "Stopped collecting $child. Inspect hc get $child and herdr-app ls. No force close." >&2' ERR
+own=$("$hc" get "$parent" | "$jq" -er --arg id "$parent" '
+  select(.address==$id and .state=="live") | .labels["herdr.tab"] | strings | select(test("^tb[0-9a-f]+$"))')
+snapshot=$("$hc" get "$child" | "$jq" -ec --arg p "$parent" --arg id "$child" '
+  select(.address==$id and .parent==$p and .labels["hybrid.owner"]==$p and
+    .labels["hybrid.mode"]=="worker" and .die_with_parent and
+    (.labels["herdr.pinned"]|not)) | {state,tab:.labels["herdr.tab"],turn,status:.status.state,reported}')
+"$hc" ls --all | "$jq" -e --arg id "$child" 'all(.terminals[]; .parent!=$id)' >/dev/null
+if [[ $("$jq" -r .state <<<"$snapshot") == live ]]; then
+  tab=$("$jq" -er --arg own "$own" '
+    select(.reported and .turn>0 and (.status=="done" or .status=="idle")) |
+    .tab | strings | select(test("^tb[0-9a-f]+$") and .!=$own)' <<<"$snapshot")
+  worker_pane() {
+    "$app" ls | "$jq" -er --arg tab "$tab" --arg child "$child" '
+      [.spaces[].tabs[] | select(.id==$tab and .active==false and
+        [.terminals[].terminal]==[$child]) | .terminals[0].pane] |
+        select(length==1) | .[0] | strings | select(test("^p[0-9a-f]+$"))'
+  }
+  pane=$(worker_pane)
+  "$hc" get "$child" | "$jq" -e --argjson s "$snapshot" --arg id "$child" --arg parent "$parent" '
+    .address==$id and .parent==$parent and .state=="live" and (.status.state=="done" or .status.state=="idle") and
+    .turn==$s.turn and .reported and .labels["herdr.tab"]==$s.tab and (.labels["herdr.pinned"]|not)' >/dev/null
+  current=$(worker_pane)
+  [[ "$current" == "$pane" ]]
+  "$app" do pane.close --pane "$pane"
+fi
+"$app" ls | "$jq" -e --arg id "$child" 'all(.spaces[].tabs[].terminals[]; .terminal!=$id)' >/dev/null
+"$hc" get "$child" | "$jq" -e --arg id "$child" --arg p "$parent" '
+  .state=="finished" and .address==$id and .parent==$p and .labels["hybrid.owner"]==$p and .labels["hybrid.mode"]=="worker"' >/dev/null
+"$hc" rm "$child"
+"$hc" ls --all | "$jq" -e --arg id "$child" 'all(.terminals[]; .address!=$id)' >/dev/null
+echo "Collected $child"

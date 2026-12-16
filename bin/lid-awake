@@ -1,0 +1,7 @@
+#!/bin/sh
+# Shortcut for `awake lid on|off|status` (see ~/.local/bin/awake).
+case "${1:-status}" in
+  on|off) exec "$HOME/.local/bin/awake" lid "$1" ;;
+  status) pmset -g | grep -q 'SleepDisabled[[:space:]]*1' && echo "ON (lid close will not sleep)" || echo "OFF (normal sleep)" ;;
+  *) echo "usage: lid-awake on|off|status" >&2; exit 2 ;;
+esac

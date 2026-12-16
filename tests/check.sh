@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for f in install.command bin/{awake,claude-usage,lid-awake,herdr-tab-title.sh}; do sh -n "$f"; done
+for f in bin/hc-{visible,sweep} package.sh; do bash -n "$f"; done
+for f in mods/*/*.js; do node --input-type=module --check < "$f"; done
+python3 -m unittest discover -s tests
+python3 -m unittest discover -s bridge/tests
+if git grep -IlE '(/Users/[^/]+/|--dangerously-skip-permissions|danger-full-access|@gmail\.com)' -- bin bridge templates skills mods; then
+  echo "Remove machine-specific settings before packaging." >&2
+  exit 1
+fi

@@ -1,0 +1,503 @@
+#!/usr/bin/env python3
+"""Install, verify and update the local Herdr customization."""
+import argparse
+import base64
+import fcntl
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path.home().resolve()
+APP = HOME / ".config/herdr-app"
+DATA = HOME / ".local/share/herdr-kit"
+CONFIG = HOME / ".config/herdr-kit/config.json"
+BIN = HOME / ".local/bin"
+STATE = DATA / "state.json"
+PREVIOUS = DATA / "previous.json"
+CURRENT = DATA / "current"
+NAME = "herdr-kit"
+PATH = f"{BIN}:{HOME}/.volta/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+os.environ["PATH"] = PATH + ":" + os.environ.get("PATH", "")
+VERSION = (ROOT / "VERSION").read_text().strip()
+SEMVER = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read(path, default=None):
+    return json.loads(path.read_bytes()) if path.exists() else default
+
+
+def encode(obj):
+    return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, text=True, stdout=subprocess.PIPE, check=True,
+                          timeout=120, **kwargs).stdout.strip()
+
+
+def options():
+    defaults = read(ROOT / "defaults.json")
+    user = read(CONFIG, {})
+    require(isinstance(user, dict), "Expected an object in config.json")
+    require(not user.keys() - defaults.keys(), f"Unknown options {user.keys() - defaults.keys()}")
+    cfg = {**defaults, **user}
+    for k, v in cfg.items():
+        if k == "models":
+            require(isinstance(v, dict), "Expected a template to model mapping")
+            for role, model in v.items():
+                require(role in {p.stem for p in (ROOT / "templates").glob("*.md")} and
+                        isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9][\w./:-]*", model),
+                        f"Invalid model setting for {role}")
+        else:
+            require(isinstance(v, bool) or defaults[k] == v == "auto", f"Invalid option {k}")
+    for key, programs in (("codex_usage", ["codex"]), ("claude_usage", ["jq", "claude"]),
+                          ("hybrid", ["hc", "jq"]), ("bridge", ["hc"])):
+        missing = [x for x in programs if not shutil.which(x)]
+        if cfg[key] == "auto":
+            cfg[key] = not missing
+        require(not cfg[key] or not missing, f"{key} needs {', '.join(missing)}")
+    return cfg
+
+
+def layout(cfg):
+    base = read(APP / "layouts/main.json")
+    require(base, "Open Herdr once to initialize layouts/main.json")
+    nodes = {}
+
+    def visit(node):
+        nodes[node["id"]] = node
+        for child in node.get("children", []):
+            visit(child)
+
+    visit(base)
+    parts = read(ROOT / "layout.json")
+    base["title"] = "Herdr Kit"
+    if cfg["toasts"]:
+        base["toast"] = "toast-top"
+    if cfg["notes"]:
+        require("notes" not in nodes and nodes["tabs"]["content"]["mod"] == "sheet-tabs",
+                "Incompatible stock tabs or existing notes node")
+        nodes["tabs"]["content"]["mod"] = "sheet-tabs-notes"
+        nodes["sheet"]["children"].append(parts["notes"])
+    status = parts["status"]
+    plans, awake = status["children"]
+    plans["children"] = [block for block, key in zip(plans["children"], ["claude_usage", "codex_usage"])
+                         if cfg[key]]
+    if not cfg["awake"]:
+        status["children"].remove(awake)
+    if plans["children"] or cfg["awake"]:
+        require(not nodes["work-bottom"]["children"], "Stock footer already in use")
+        nodes["work-bottom"].clear()
+        nodes["work-bottom"].update(status)
+    return base
+
+
+def service(label, command, periodic=False):
+    job = dict(Label=label, ProgramArguments=list(map(str, command)),
+               EnvironmentVariables={"PATH": PATH}, RunAtLoad=True,
+               StandardErrorPath=str(DATA / (label + ".log")))
+    if periodic:
+        job["EnvironmentVariables"]["HERDR_KIT_SCHEDULED"] = "1"
+        job.update(StartInterval=86400, ProcessType="Background")
+    else:
+        job.update(KeepAlive=True, ThrottleInterval=15)
+    return plistlib.dumps(job)
+
+
+def build(cfg, stage, app):
+    files = {}
+    fields = {}
+
+    def put(path, data, executable=False):
+        files[path] = (data, 0o700 if executable else 0o600)
+
+    def helper(name):
+        data = (ROOT / "bin" / name).read_bytes()
+        if data.startswith(b"#!/usr/bin/env python3"):
+            require(" " not in sys.executable, "Use a Python interpreter without spaces in its path")
+            data = b"#!" + os.fsencode(sys.executable) + b"\n" + data.split(b"\n", 1)[1]
+        put(BIN / name, data, True)
+
+    def mod(name, icons=()):
+        target = stage / name
+        target.mkdir()
+        for p in (ROOT / "mods" / name).iterdir():
+            if p.suffix in (".json", ".js", ".svg"):
+                shutil.copyfile(p, target / p.name)
+        for icon in icons:
+            shutil.copyfile(ROOT / "mods/claude-limits" / icon, target / icon)
+        if name == "sheet-tabs-notes":
+            for asset in ["sidebar.js", "foot-left.svg", "foot-right.svg"]:
+                shutil.copyfile(APP / "mods/sheet-tabs" / asset, target / asset)
+        if name == "notes" and not cfg["apple_suggestions"]:
+            main = target / "main.js"
+            main.write_text(main.read_text().replace("const APPLE_SUGGESTIONS = true;", "const APPLE_SUGGESTIONS = false;"))
+        run(app, "check", target)
+        for p in target.iterdir():
+            if p.suffix in (".js", ".svg") or p.name == "mod.json":
+                put(APP / "mods" / name / p.name, p.read_bytes())
+
+    runtime = [ROOT / name for name in ("herdr-kit", "VERSION", "layout.json", "defaults.json", "preferences.json")]
+    for folder in ["mods", "templates", "skills", "bin", "bridge"]:
+        runtime.extend((ROOT / folder).rglob("*"))
+    for p in runtime:
+        rel = p.relative_to(ROOT)
+        if p.is_file() and p.suffix in ("", ".md", ".js", ".json", ".svg", ".py", ".sh", ".swift") and "tests" not in rel.parts:
+            put(CURRENT / rel, p.read_bytes(), os.access(p, os.X_OK))
+    wrapper = '#!/bin/sh\nexec ' + shlex.join([sys.executable, str(CURRENT / NAME)]) + ' "$@"\n'
+    put(BIN / NAME, wrapper.encode(), True)
+    if cfg["notes"]:
+        helper("herdr-notes")
+        mod("notes")
+        mod("sheet-tabs-notes")
+        if cfg["apple_suggestions"]:
+            out = stage / "suggest"
+            run("swiftc", "-swift-version", "6", ROOT / "mods/notes/suggest.swift", "-o", out)
+            put(BIN / "herdr-notes-suggest", out.read_bytes(), True)
+        if cfg["shortcuts"]:
+            fields[APP / "keys.json"] = {"global/cmd-shift-n": "layout.toggle:notes",
+                                          "global/cmd-alt-n": "sheet-tabs-notes.new"}
+    if cfg["codex_usage"]:
+        mod("codex-limits", ["refresh.svg", "wallet.svg"])
+        helper("codex-usage")
+    if cfg["claude_usage"]:
+        mod("claude-limits")
+        helper("claude-usage")
+    if cfg["awake"]:
+        mod("keep-awake", ["refresh.svg"])
+        helper("awake")
+        helper("lid-awake")
+    if cfg["toasts"]:
+        mod("toast-top")
+    if cfg["tab_titles"]:
+        require(shutil.which("jq") and shutil.which("hc"), "Tab titles need jq and hc")
+        helper("herdr-tab-title.sh")
+        fields[HOME / ".claude/settings.json"] = {
+            "hooks/" + event: {"hooks": [{"type": "command", "command": 'sh "$HOME/.local/bin/herdr-tab-title.sh"'}]}
+            for event in ("SessionStart", "UserPromptSubmit", "Stop")}
+    agents = HOME / "Library/LaunchAgents"
+    if cfg["bridge"]:
+        require(not (agents / "local.herdr-hc-bridge.plist").exists(), "Existing bridge detected. Keep bridge disabled here.")
+        label = "local.herdr-kit.bridge"
+        put(agents / (label + ".plist"), service(label, [sys.executable, CURRENT / "bridge/herdr_hc_bridge.py",
+                                                         "--session", "hc"]))
+    if cfg["updates"]:
+        require((CONFIG.parent / "allowed_signers").is_file() and (CONFIG.parent / "origin").is_file(),
+                "Configure a trusted update source first")
+        label = "local.herdr-kit.update"
+        put(agents / (label + ".plist"), service(label, [BIN / NAME, "update"], True))
+    if cfg["hybrid"]:
+        for cmd in ("hc-visible", "hc-sweep"):
+            helper(cmd)
+        for role in (ROOT / "templates").glob("*.md"):
+            provider = "codex" if role.stem.startswith("codex-") else "claude"
+            exe = shutil.which(provider)
+            if not exe:
+                continue
+            cmd = [exe]
+            if provider == "codex":
+                cmd += ["--no-daemon", "-c", "check_for_update_on_startup=false"]
+            if role.stem in cfg["models"]:
+                cmd += ["--model", cfg["models"][role.stem]]
+            text = role.read_text().replace("{{command}}", shlex.join(cmd))
+            put(HOME / ".config/herdr-core/templates" / role.name, text.encode())
+        for provider, folder in (("claude", ".claude"), ("codex", ".agents")):
+            if shutil.which(provider):
+                for p in (ROOT / "skills").glob("*/SKILL.md"):
+                    target = HOME / folder / "skills" / p.parent.name / p.name
+                    if folder == ".agents" and target.resolve() == HOME / ".claude/skills" / p.parent.name / p.name:
+                        target = target.resolve()
+                    put(target, p.read_bytes())
+    fields[APP / "settings.json"] = {"layouts/" + NAME: read(ROOT / "preferences.json")}
+    put(APP / "layouts/herdr-kit.json", encode(layout(cfg)))
+    return files, fields
+
+
+def snapshot(path):
+    require(path.is_relative_to(HOME) and path.resolve() == path and ".." not in path.parts,
+            f"Refusing redirected path {path}")
+    if not path.exists():
+        return None
+    require(path.is_file(), f"Expected a file at {path}")
+    return pack(path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+
+
+def pack(data, mode):
+    return [base64.b64encode(data).decode(), mode]
+
+
+def write(path, value):
+    if value is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+        out.write(base64.b64decode(value[0]))
+        os.fchmod(out.fileno(), value[1])
+    try:
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def shared_changes(old, new, changes, conflicts):
+    for filename in sorted(old.keys() | new.keys()):
+        path = Path(filename)
+        before = snapshot(path)
+        doc = read(path, {})
+        original = encode(doc)
+        for key in sorted(old.get(filename, {}).keys() | new.get(filename, {}).keys()):
+            parent, child = key.split("/")
+            group = doc.setdefault(parent, {})
+            previous = old.get(filename, {}).get(key)
+            desired = new.get(filename, {}).get(key)
+            if parent == "hooks":
+                entries = group.setdefault(child, [])
+                if previous and previous["value"] in entries and not previous["original"]:
+                    entries.remove(previous["value"])
+                if desired:
+                    desired["original"] = desired["value"] in entries
+                    if not desired["original"]:
+                        entries.append(desired["value"])
+                if not entries:
+                    group.pop(child)
+            else:
+                current = group.get(child)
+                initial = previous["original"] if previous else current
+                wanted = desired["value"] if desired else initial
+                if previous and current != previous["value"] and current != wanted:
+                    conflicts.append(f"{path} [{key}]")
+                    continue
+                if not previous and current is not None and current != wanted:
+                    conflicts.append(f"{path} [{key}]")
+                    continue
+                if desired:
+                    desired["original"] = initial
+                if wanted is None:
+                    group.pop(child, None)
+                else:
+                    group[child] = wanted
+            if not group:
+                doc.pop(parent, None)
+        if original != encode(doc):
+            changes[path] = (before, pack(encode(doc), before[1] if before else 0o600))
+
+
+def transition(old, new, preview=False, adopt=False, uninstall=False):
+    changes, conflicts = {}, []
+    prior, wanted = old.get("files", {}), new.get("files", {})
+    for filename in sorted(prior.keys() | wanted.keys()):
+        path = Path(filename)
+        current = snapshot(path)
+        previous, desired = prior.get(filename), wanted.get(filename)
+        initial = previous["original"] if previous else current
+        target = desired["value"] if desired else initial
+        if desired:
+            desired["original"] = initial
+        if current == target:
+            continue
+        if (previous and current != previous["value"]) or (not previous and current and not adopt
+                and current[0] != target[0]):
+            conflicts.append(filename)
+        else:
+            changes[path] = (current, target)
+    shared_changes(old.get("fields", {}), new.get("fields", {}), changes, conflicts)
+    for p, (_, value) in changes.items():
+        if CURRENT not in p.parents:
+            print("write" if value else "remove", p.relative_to(HOME))
+    require(not conflicts, "Existing or locally changed files. Review before proceeding.\n" + "\n".join(conflicts))
+    if preview:
+        print(f"Preview only. {len(changes)} changes including local runtime.")
+        return
+    if not changes and old == new:
+        print("Already current.")
+        return
+    changes[PREVIOUS] = (snapshot(PREVIOUS), None if uninstall or not old else pack(encode(old), 0o600))
+    changes[STATE] = (snapshot(STATE), None if uninstall else pack(encode(new), 0o600))
+    done, started, stopped = [], [], []
+    domain = f"gui/{os.getuid()}"
+    jobs = [p for p in changes if p.parent == HOME / "Library/LaunchAgents"]
+    try:
+        for job in jobs:
+            target = f"{domain}/{job.stem}"
+            loaded = subprocess.run(["launchctl", "print", target], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL).returncode == 0
+            if loaded:
+                require(str(job) in prior, f"Service already exists: {target}")
+                run("launchctl", "bootout", target)
+                stopped.append(job)
+        for p, (before, target) in changes.items():
+            require(snapshot(p) == before, f"File changed during install: {p}")
+            write(p, target)
+            done.append(p)
+        for job in jobs:
+            if job.exists() and str(job) in wanted:
+                run("launchctl", "bootstrap", domain, job)
+                started.append(job)
+    except BaseException:
+        for job in reversed(started):
+            subprocess.run(["launchctl", "bootout", f"{domain}/{job.stem}"], check=False)
+        for p in reversed(done):
+            write(p, changes[p][0])
+        for job in stopped:
+            subprocess.run(["launchctl", "bootstrap", domain, job], check=False)
+        raise
+    print("Removed managed files." if uninstall else f"Installed Herdr Kit {new['version']}.")
+
+
+def install(old, args):
+    if "HERDR_KIT_EXPECTED" in os.environ:
+        require(old.get("version") == os.environ["HERDR_KIT_EXPECTED"], "Install changed during update")
+    cfg = options()
+    require(re.fullmatch(SEMVER, VERSION), "Invalid VERSION")
+    print("Enabled", ", ".join(k for k, value in cfg.items() if value is True))
+    app = shutil.which("herdr-app")
+    require(app, "Install Herdr and add herdr-app to PATH")
+    print(run(app, "--version"))
+    with tempfile.TemporaryDirectory() as tmp:
+        files, fields = build(cfg, Path(tmp), app)
+        new = {"version": VERSION, "features": cfg,
+               "files": {str(p): {"value": pack(*v)} for p, v in files.items()},
+               "fields": {str(p): {k: {"value": v} for k, v in d.items()} for p, d in fields.items()}}
+        transition(old, new, args.action == "plan", args.adopt)
+
+
+def version(s):
+    match = re.fullmatch(SEMVER, s)
+    require(match, "Expected a stable semantic version")
+    return tuple(map(int, match.groups()))
+
+
+def update(old, check):
+    require(old, "Install first")
+    if not check and os.environ.get("HERDR_KIT_SCHEDULED") and (not options()["updates"] or (DATA / "paused").exists()):
+        return
+    origin = (CONFIG.parent / "origin").read_text().strip()
+    signer = CONFIG.parent / "allowed_signers"
+    require(signer.is_file(), "Missing trusted signer")
+    require(re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", origin)
+            or Path(origin).is_absolute(), "Use a GitHub HTTPS repository or local mirror")
+    with tempfile.TemporaryDirectory() as tmp:
+        def git(*args):
+            return run("git", "-C", tmp, *args, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+        git("init", "-q")
+        tags = git("ls-remote", "--refs", "--tags", origin, "v*")
+        if origin.startswith("https://"):
+            published = git("ls-remote", "--refs", "--tags", origin, "published-v*")
+            markers = {line.split("/")[-1].removeprefix("published-"): line.split()[0]
+                       for line in published.splitlines()}
+            tags = "\n".join(line for line in tags.splitlines()
+                             if markers.get(line.split("/")[-1]) == line.split()[0])
+        releases = [t.split("/")[-1] for t in tags.splitlines() if re.fullmatch("v" + SEMVER, t.split("/")[-1])]
+        require(releases, "No stable tags")
+        tag = max(releases, key=lambda t: version(t[1:]))
+        if version(tag[1:]) <= version(old["version"]):
+            print("Already current.")
+            return
+        ref = "refs/tags/" + tag
+        git("fetch", "-q", "--depth=1", "--no-tags", origin, ref + ":" + ref)
+        require(git("rev-parse", ref) + "\t" + ref in tags.splitlines(), "Tag changed during update")
+        obj = git("cat-file", "tag", ref)
+        require(obj.splitlines()[2] == "tag " + tag and "\n-----BEGIN SSH SIGNATURE-----" in obj,
+                "Expected a signed tag with the exact release name")
+        git("-c", "gpg.ssh.allowedSignersFile=" + str(signer), "-c", "gpg.program=/usr/bin/false",
+            "-c", "gpg.x509.program=/usr/bin/false", "verify-tag", ref)
+        require(git("show", ref + ":VERSION") == tag[1:], "Release version mismatch")
+        print("Verified", tag)
+        if not check:
+            git("checkout", "-q", "--detach", ref)
+            subprocess.run([sys.executable, str(Path(tmp) / NAME), "install"], check=True,
+                           env={**os.environ, "HERDR_KIT_EXPECTED": old["version"]})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume"])
+    parser.add_argument("--ota", action="store_true", help="Enable daily signed updates from a release package")
+    parser.add_argument("--repository")
+    parser.add_argument("--public-key")
+    parser.add_argument("--adopt", action="store_true", help="Back up and replace unowned files in the plan")
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.ota:
+        require(args.action == "install", "--ota applies to install only")
+        require((ROOT / "release.pub").is_file(), "Use the packaged release or configure trust manually.")
+        run(sys.executable, ROOT / NAME, "trust", "--public-key", ROOT / "release.pub",
+            "--repository", (ROOT / "release.origin").read_text().strip())
+        options()
+        snapshot(CONFIG)
+        write(CONFIG, pack(encode({**read(CONFIG, {}), "updates": True}), 0o600))
+    if args.action == "trust":
+        require(args.repository and args.public_key, "Supply --repository and --public-key")
+        require(re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", args.repository), "Expected a GitHub URL")
+        key = Path(args.public_key).read_text().strip().split()
+        require(len(key) >= 2 and key[0] == "ssh-ed25519" and re.fullmatch(r"[A-Za-z0-9+/=]+", key[1]),
+                "Expected an Ed25519 public signing key")
+        run("ssh-keygen", "-lf", args.public_key)
+        trust = {"origin": args.repository, "allowed_signers": "kit " + " ".join(key[:2])}
+        for name, text in trust.items():
+            path = CONFIG.parent / name
+            require(not path.exists() or path.read_text().strip() == text, f"Review existing trust file {path}")
+        for name, text in trust.items():
+            write(CONFIG.parent / name, pack((text + "\n").encode(), 0o600))
+        print("Pinned update source. Run herdr-kit check to verify a newer release.")
+        return
+    if args.action in ("check", "update"):
+        return update(read(STATE, {}), args.action == "check")
+    if args.action == "plan":
+        return install(read(STATE, {}), args)
+    DATA.mkdir(parents=True, exist_ok=True)
+    with (DATA / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        old = read(STATE, {})
+        if args.action == "doctor":
+            for cmd in ["herdr-app", "hc", "jq", "codex", "claude", "swiftc"]:
+                print(cmd, shutil.which(cmd) or "unavailable")
+            print("Installed", old.get("version", "none"))
+            print("Configuration", options())
+            print("Scheduled updates paused", (DATA / "paused").exists())
+            for label in ("local.herdr-kit.bridge", "local.herdr-kit.update"):
+                if (HOME / "Library/LaunchAgents" / (label + ".plist")).exists():
+                    status = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    print(label, "loaded" if not status.returncode else "unloaded")
+            if old:
+                transition(old, json.loads(json.dumps(old)), preview=True)
+            return
+        if args.action == "install":
+            return install(old, args)
+        require(old, "No managed installation")
+        if args.action == "resume":
+            (DATA / "paused").unlink(missing_ok=True)
+            print("Scheduled updates unpaused.")
+            return
+        if args.action == "rollback":
+            require(PREVIOUS.is_file(), "No previous installation")
+            transition(old, read(PREVIOUS))
+            (DATA / "paused").touch()
+            print("Scheduled updates paused. Run herdr-kit resume when ready.")
+            return
+        transition(old, {}, uninstall=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        sys.exit(f"herdr-kit: {exc}")

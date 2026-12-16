@@ -1,0 +1,47 @@
+name: Verify and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tests/check.sh
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Verify the maintainer signature
+        env:
+          PUBLIC_KEY: ${{ vars.RELEASE_SSH_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$PUBLIC_KEY" =~ ^ssh-ed25519\ [a-zA-Z0-9+/=]+$ ]]
+          printf 'kit %s\n' "$PUBLIC_KEY" > "$RUNNER_TEMP/signers"
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          test "$(git cat-file tag "$GITHUB_REF" | sed -n '3p')" = "tag $GITHUB_REF_NAME"
+          git -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/signers" verify-tag "$GITHUB_REF"
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Publish source and mark it available to updaters
+        env:
+          PUBLIC_KEY: ${{ vars.RELEASE_SSH_PUBLIC_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash package.sh
+          gh release create "$GITHUB_REF_NAME" "dist/herdr-kit-${GITHUB_REF_NAME#v}.tar.gz" "dist/herdr-kit-${GITHUB_REF_NAME#v}.tar.gz.sha256" --verify-tag --generate-notes
+          git push origin "$GITHUB_REF:refs/tags/published-$GITHUB_REF_NAME"

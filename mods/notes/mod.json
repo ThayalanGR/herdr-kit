@@ -1,0 +1,10 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    { "title": "Toggle Notes", "command": "layout.toggle", "args": {"id":"notes"} },
+    { "title": "New note", "command": "sheet-tabs-notes.new" },
+    { "title": "Notes settings", "command": "sheet-tabs-notes.settings" },
+    { "title": "Search notes", "command": "sheet-tabs-notes.search" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "notes": true,
+  "shortcuts": true,
+  "apple_suggestions": false,
+  "codex_usage": "auto",
+  "claude_usage": false,
+  "awake": true,
+  "toasts": true,
+  "hybrid": "auto",
+  "bridge": false,
+  "tab_titles": false,
+  "models": {},
+  "updates": false
+}

@@ -1,0 +1,50 @@
+# Herdr Kit
+
+An independent macOS toolkit for people who use Herdr with coding agents. Write notes beside Files and Changes, check plan limits, manage sleep and hand work between visible agent tabs.
+
+## Install
+
+Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.20 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
+
+Extract the release archive, open its directory in Terminal and choose one install command.
+
+```sh
+./install.command           # local install
+./install.command --ota     # packaged release with daily signed updates
+```
+
+Select **Herdr Kit** in the layout switcher (⌘⇧L). The installer leaves the current layout selected. CLI examples assume ~/.local/bin is on PATH.
+
+For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit plan --adopt` before using `./herdr-kit install --adopt`. Adoption backs up and replaces existing files at the listed destinations. It cannot override conflicting shortcuts or edited managed files. A shared Claude and Codex skill can be updated once through its existing alias. Use a separate backup for personal notes.
+
+## Options
+
+Put overrides in `~/.config/herdr-kit/config.json` and run `herdr-kit install`. See [defaults.json](defaults.json). To disable Hybrid and enable Claude plan data, use
+
+```json
+{"hybrid": false, "claude_usage": true}
+```
+
+| Feature | Default | Behavior |
+| --- | --- | --- |
+| notes, shortcuts | on | ⌘⇧N toggles Notes. ⌘⌥N creates a note. Use the folder breadcrumb to move one. |
+| apple_suggestions | off | Builds the local Swift helper. Requires a compatible Apple Intelligence Mac and SDK. |
+| codex_usage | auto | Polls the installed Codex CLI every five minutes while visible. |
+| claude_usage | off | Uses the signed-in Claude Code Keychain entry and Anthropic usage endpoint. Requires jq. |
+| awake | on | Adds the sleep control. Sleep settings change only on request. Lid mode changes a system setting and can persist after removal. Turn it off before uninstalling. |
+| toasts | on | Places notifications at the top right. |
+| hybrid | auto | Requires hc and jq. Installs templates and skills for detected CLIs. No workers run at install. |
+| bridge | off | Launches a local protocol 22 adapter for legacy clients. See [operations](docs/operations.md). |
+| tab_titles | off | Adds Claude hooks that can rename a tab and its single-tab space. |
+| updates | off | Opt in with the release installer. Requires a pinned public key and source. |
+
+Auto options accept true or false. Set `models` to a map of template names to locally supported model IDs. An empty map uses CLI defaults. Notes suggestions have separate controls under the Notes gear. Start with local matches. Selecting a cloud provider sends nearby text to its CLI. Terminal excerpts are off by default.
+
+## Maintenance
+
+- `herdr-kit doctor` reports dependencies, services and managed file drift.
+- `herdr-kit check` verifies a newer published version. `herdr-kit update` installs it.
+- `herdr-kit rollback` restores the previous managed installation and pauses scheduled updates. Use `herdr-kit resume` when ready.
+- Switch back to the stock layout before `herdr-kit uninstall`. Notes, personal configuration and update trust remain on disk.
+
+Develop in the checkout. Run `bash tests/check.sh`, then `./herdr-kit plan` and `./herdr-kit install` from the checkout. Installed files are managed copies. [Operations and releases](docs/operations.md) · [Audit](docs/audit.md) · [Notices](NOTICE)

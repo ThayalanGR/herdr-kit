@@ -1,0 +1,72 @@
+{
+  "notes": {
+    "id": "notes",
+    "type": "block",
+    "size": {
+      "px": 356
+    },
+    "min": 292,
+    "content": {
+      "mod": "notes"
+    }
+  },
+  "status": {
+    "id": "status",
+    "type": "row",
+    "size": {
+      "px": 32
+    },
+    "resizable": false,
+    "children": [
+      {
+        "id": "status-plans",
+        "type": "row",
+        "size": {
+          "weight": 4
+        },
+        "resizable": false,
+        "gap": 14,
+        "children": [
+          {
+            "id": "status-usage",
+            "type": "block",
+            "size": {
+              "weight": 3
+            },
+            "max": 436,
+            "content": {
+              "mod": "claude-limits"
+            }
+          },
+          {
+            "id": "status-codex-usage",
+            "type": "block",
+            "size": {
+              "weight": 2
+            },
+            "max": 300,
+            "content": {
+              "mod": "codex-limits"
+            }
+          }
+        ]
+      },
+      {
+        "id": "status-awake",
+        "type": "block",
+        "size": {
+          "weight": 1
+        },
+        "content": {
+          "mod": "keep-awake"
+        },
+        "min": 120
+      }
+    ],
+    "padding": [
+      0,
+      8
+    ],
+    "gap": 8
+  }
+}

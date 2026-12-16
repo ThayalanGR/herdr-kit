@@ -1,0 +1,604 @@
+import { div, image } from "gpui-kit";
+import { Button, Checkbox, Popup, ScrollHandle, Textarea, TextareaState, TextView, h_flex, v_flex } from "gpui-base";
+
+const corrections = {
+  teh:"the", thier:"their", recieve:"receive", seperate:"separate", adn:"and", taht:"that",
+  becuase:"because", reithink:"rethink", rigth:"right", wiht:"with", woudl:"would", shoudl:"should",
+  doesnt:"doesn't", dont:"don't", wontt:"won't", acheive:"achieve", occured:"occurred", sucess:"success",
+  definetly:"definitely", tommorow:"tomorrow", enviroment:"environment", deplyoment:"deployment",
+  sugestions:"suggestions", sugggestion:"suggestion", exisiting:"existing", optimial:"optimal",
+  thsi:"this", freind:"friend", wierd:"weird", untill:"until", alos:"also", usefull:"useful"
+};
+const ghost = "\u200b";
+const formats = [
+  ["Heading", "# ", 2, ["h1"]],
+  ["To-do list", "- [ ] ", 6, ["todo","task","checkbox","checklist"]],
+  ["Bullet list", "- ", 2],
+  ["Numbered list", "1. ", 3],
+  ["Heading 2", "## ", 3, ["h2"]],
+  ["Heading 3", "### ", 4, ["h3"]],
+  ["Divider", "---", 3, ["rule"]],
+  ["Quote", "> ", 2],
+  ["Code block", "```\n\n```", 4],
+  ["Image", "", 0],
+];
+const fenceStart = /^ {0,3}(`{3,}|~{3,})/;
+const task = /^([ \t]*[-+*]\s+\[)([ xX])(\]\s+)/;
+const taskPrefix = text => text.match(task)?.[0] || "";
+const listPrefix = /^([ \t]*)([-+*]|\d+[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
+const markerPrefix = text => text.match(listPrefix)?.[0] || "";
+const imageLine = /^!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))\)\s*$/;
+let nextEditor = 0;
+
+function structured(line) {
+  return fenceStart.test(line) || listPrefix.test(line) || imageLine.test(line) ||
+    /^(?:#{1,6} |>|---$|\/|\[(?: |x|X)?\] )/.test(line);
+}
+
+function splitBlocks(body) {
+  const blocks = [];
+  let fence = null, prose = false;
+  for (const line of body.split("\n")) {
+    const marker = line.match(fenceStart)?.[1];
+    if (fence) {
+      blocks[blocks.length - 1] += "\n" + line;
+      if (marker?.[0] === fence[0] && marker.length >= fence.length &&
+          line.trim() === marker) fence = null;
+    } else if (prose && !structured(line)) {
+      blocks[blocks.length - 1] += "\n" + line;
+    } else {
+      prose = !structured(line);
+      blocks.push(line);
+      fence = marker ?? null;
+    }
+  }
+  return blocks;
+}
+
+export default class Editor {
+  constructor(bodyString, callbacks) {
+    this.callbacks = callbacks;
+    this.id = "notes-editor-" + ++nextEditor;
+    this.nextBlock = 0;
+    this.generation = 0;
+    this.blocks = splitBlocks(bodyString).map(text => this.block(text));
+    this.body = bodyString;
+    this.active = this.blocks[0];
+    this.editing = !this.active.text;
+    this.input = TextareaState.new({ value: this.active.text.slice(markerPrefix(this.active.text).length) });
+    this.input.set_auto_grow(1, 80);
+    this.scroll = ScrollHandle.new();
+    this.undo = [];
+    this.redo = [];
+    this.menuIndex = 0;
+    this.formatScroll = ScrollHandle.new();
+    this.input.on("blur", (_,cx) => { this.dismiss(); cx.notify(); });
+    this.input.on("change", (_event, cx) => this.inputChanged(cx));
+    this.input.on("paste_other", (_event, cx) => this.importImage("clipboard", cx));
+  }
+
+  block(text) {
+    return { id: this.id + "-" + ++this.nextBlock, text };
+  }
+
+  resume(cx) {
+    this.hideFormats = true;
+    if (this.positioned || this.editing) this.focus();
+    else {
+      const last = this.blocks[this.blocks.length-1];
+      if (imageLine.test(last.text)) {
+        this.active = last;
+        this.replaceBlock([last.text,""],1,0,cx);
+      } else this.activate(last,last.text.length,cx);
+    }
+    cx.notify();
+  }
+
+  focus() {
+    this.positioned = true;
+    this.editing = true;
+    this.input.focus();
+  }
+
+  selection() {
+    const { start, end } = this.input.selected_range();
+    return this.input.value().slice(start, end);
+  }
+
+  release() {
+    this.dismiss();
+    this.released = true;
+    this.input.release();
+    this.scroll.release();
+    this.formatScroll.release();
+  }
+
+  sourceRange() {
+    const { start, end } = this.input.selected_range();
+    const offset = markerPrefix(this.active.text).length;
+    return { start:start + offset, end:end + offset };
+  }
+
+  insert(text, cx) {
+    const { start, end } = this.sourceRange();
+    const value = this.active.text.slice(0, start) + text + this.active.text.slice(end);
+    const pieces = splitBlocks(value);
+    const cursor = start + text.length;
+    let index = 0;
+    let offset = cursor;
+    while (index < pieces.length - 1 && offset > pieces[index].length) {
+      offset -= pieces[index++].length + 1;
+    }
+    this.replaceBlock(pieces, index, offset, cx);
+  }
+
+  activate(block, offset, cx) {
+    this.dismiss();
+    this.active = block;
+    this.editing = true;
+    this.menuIndex = 0;
+    this.syncing = true;
+    const prefix = markerPrefix(block.text);
+    this.input.set_value(block.text.slice(prefix.length));
+    offset = Math.max(0,offset - prefix.length);
+    this.input.set_selected_range({ start: offset, end: offset });
+    this.syncing = false;
+    this.focus();
+    this.scroll.scroll_to_item(this.blocks.indexOf(block));
+    cx.notify();
+  }
+
+  snapshot() {
+    return { body: this.body, index: this.blocks.indexOf(this.active) };
+  }
+
+  commit(cx, previous) {
+    this.dismiss();
+    const body = this.blocks.map(block => block.text).join("\n");
+    if (body !== this.body) {
+      if (previous) {
+        this.undo.push(previous);
+        if (this.undo.length > 100) this.undo.shift();
+        this.redo.length = 0;
+      }
+      this.body = body;
+      this.callbacks.change(body, cx);
+    }
+    cx.notify();
+  }
+
+  restore(from, to, cx) {
+    const previous = from.pop();
+    if (!previous) return;
+    to.push(this.snapshot());
+    this.blocks = splitBlocks(previous.body).map(text => this.block(text));
+    const target = this.blocks[previous.index] ?? this.blocks[0];
+    this.activate(target, target.text.length, cx);
+    this.commit(cx);
+  }
+
+  replaceBlock(pieces, index, offset, cx) {
+    const previous = this.snapshot();
+    const at = previous.index;
+    const blocks = [this.active, ...pieces.slice(1).map(text => this.block(text))];
+    this.active.text = pieces[0];
+    this.blocks.splice(at, 1, ...blocks);
+    this.activate(blocks[index], offset, cx);
+    this.commit(cx, previous);
+  }
+
+  inputChanged(cx) {
+    if (this.syncing) return;
+    this.dismiss();
+    this.hideFormats = false;
+    const old = this.active.text;
+    const prefix = markerPrefix(old);
+    let value = prefix + this.input.value();
+    if (old === value) return;
+    if (this.quickMarker && old === this.quickMarker) {
+      this.quickMarker = "";
+      if (value === old+" ") {
+        this.syncing = true;
+        this.input.set_value("");
+        this.syncing = false;
+        return;
+      }
+      if ((old === "* " && value === "* *") || (/^\d+\. $/.test(old) && /^\d+\. \d$/.test(value))) {
+        const literal = old.trimEnd()+value.slice(old.length);
+        this.replaceBlock([literal],0,literal.length,cx);
+        return;
+      }
+    }
+    if (!prefix && /(?:^|\n)(?:\*|\d+\.)$/.test(value) && value.slice(0,-1) === old) {
+      const blocks = splitBlocks(value+" ");
+      this.quickMarker = blocks[blocks.length-1];
+      this.replaceBlock(blocks,blocks.length-1,this.quickMarker.length,cx);
+      return;
+    }
+    if (this.callbacks.correct?.() && this.atEnd() && value.slice(0,-1) === old && !fenceStart.test(old)) {
+      const match = value.match(/(?:^|\s)([A-Za-z]+)([ .,!?;:])$/);
+      const word = match?.[1];
+      const fix = word && corrections[word.toLowerCase()];
+      if (typeof fix === "string" && word !== word.toUpperCase() && !((old.match(/`/g)?.length || 0) % 2)) {
+        const corrected = word[0] === word[0].toUpperCase() ? fix[0].toUpperCase()+fix.slice(1) : fix;
+        value = value.slice(0,-word.length-1) + corrected + match[2];
+        this.syncing = true;
+        this.input.set_value(value.slice(prefix.length));
+        const caret = value.length - prefix.length;
+        this.input.set_selected_range({start:caret,end:caret});
+        this.syncing = false;
+      }
+    }
+    const { end } = this.sourceRange();
+    if (!prefix && /^\[( |x|X)?\] $/.test(value)) {
+      this.replaceBlock([value.toLowerCase() === "[x] " ? "- [x] " : "- [ ] "],0,6,cx);
+      return;
+    }
+    if (markerPrefix(value) !== prefix && !value.includes("\n")) {
+      this.replaceBlock([value],0,end,cx);
+      return;
+    }
+    // Herdr emits change then submit for one Return. Only change owns line breaks.
+    if (structured(old) && !fenceStart.test(value) && value[end - 1] === "\n" && !old.includes("\n") &&
+        value.split("\n").length === 2 && old.startsWith(value.slice(0, end - 1)) &&
+        old.endsWith(value.slice(end))) {
+      this.enter(cx, value.slice(0,end-1), value.slice(end));
+      return;
+    }
+    const pieces = splitBlocks(value);
+    if (pieces.length > 1) {
+      let index = 0;
+      let offset = end;
+      while (index < pieces.length - 1 && offset > pieces[index].length) {
+        offset -= pieces[index++].length + 1;
+      }
+      this.replaceBlock(pieces, index, offset, cx);
+      return;
+    }
+    const previous = this.snapshot();
+    this.active.text = value;
+    if (value.startsWith("/")) this.formatScroll.scroll_to_item(0);
+    this.menuIndex = 0;
+    this.commit(cx, previous);
+    this.schedule(cx);
+  }
+
+  showHint(text, context) {
+    this.hint = text;
+    this.hintKey = context.key;
+    if (!this.input.tokens) return;
+    const value = this.input.value(), start = value.length;
+    this.syncing = true;
+    try {
+      this.input.set_value({text:value + ghost,tokens:[{range:{start,end:start+1},
+        token:{id:"completion",text:ghost,label:text}}]});
+      this.input.set_selected_range({start,end:start});
+    } finally { this.syncing = false; }
+  }
+
+  dismiss() {
+    if (this.hint && this.input.tokens && !this.released) {
+      const range = this.input.tokens().find(t => t.token.id === "completion")?.range;
+      if (range) {
+        const value = this.input.value(), selection = this.input.selected_range();
+        const pos = i => i > range.start ? i-1 : i;
+        this.syncing = true;
+        try {
+          this.input.set_value(value.slice(0,range.start)+value.slice(range.end));
+          this.input.set_selected_range({start:pos(selection.start),end:pos(selection.end)});
+        } finally { this.syncing = false; }
+      }
+    }
+    this.generation++;
+    this.hint = "";
+    this.warning = "";
+  }
+
+  atEnd() {
+    const {start,end} = this.input.selected_range();
+    return start === end && end === this.input.value().length - (this.hint && this.input.tokens ? 1 : 0);
+  }
+
+  schedule(cx) {
+    this.dismiss();
+    const prefix = this.input.value().split("\n").pop();
+    if (prefix.trim().length < 5 || prefix.startsWith("/") || fenceStart.test(prefix) || !this.atEnd()) return;
+    const context = this.callbacks.context?.();
+    if (!context) return;
+    const generation = this.generation;
+    const valid = () => generation === this.generation && !this.released && this.atEnd() &&
+      this.callbacks.context()?.key === context.key;
+    const words = prefix.match(/[a-z0-9]+/gi)?.slice(-3);
+    if (words?.length >= 2) {
+      const phrase = words.join(" ").toLowerCase();
+      const history = this.body.slice(0,this.body.lastIndexOf(prefix));
+      const index = history.toLowerCase().lastIndexOf(phrase);
+      if (index >= 0 && prefix.trimEnd().toLowerCase().endsWith(phrase)) {
+        const rest = history.slice(index+phrase.length).match(/^ +[a-zA-Z][a-zA-Z0-9 '-]{1,54}/)?.[0];
+        if (rest) {
+          this.showHint((prefix.endsWith(" ") ? "" : " ") + rest.trim(),context);
+          cx.notify();
+          return;
+        }
+      }
+    }
+    cx.timer.after(context.delay ?? 180, cx => {
+      if (!valid()) return;
+      if (this.busy) { this.queued = valid; return; }
+      this.busy = true;
+      cx.spawn(async cx => {
+        try {
+          const preceding = this.blocks.slice(0,this.blocks.indexOf(this.active)).map(b => b.text);
+          const note = [...preceding,...this.input.value().split("\n").slice(0,-1)].join("\n").slice(-1500);
+          const tail = prefix.slice(-500);
+          let text = await this.callbacks.suggest({...context, note, prefix:tail});
+          if (!valid()) return;
+          if (text.toLowerCase().startsWith(tail.trim().toLowerCase())) text = text.slice(tail.trim().length).trim();
+          if (!text || /^none[.!]?$/i.test(text)) return;
+          this.showHint((/\s$/.test(prefix) || /^[.,;:!?)]/.test(text) ? "" : " ") + text, context);
+        } catch {
+          if (valid()) this.warning = "Suggestions unavailable · Check Notes settings";
+        } finally {
+          this.busy = false;
+          const queued = this.queued;
+          this.queued = null;
+          if (queued?.()) this.schedule(cx);
+          cx.notify();
+        }
+      });
+    });
+  }
+
+  choices() {
+    if (this.hideFormats) return [];
+    const command = this.active.text.match(/^\/([a-z0-9 -]*)$/i);
+    if (!command) return [];
+    const query = command[1].toLowerCase().replace(/[ -]/g,"");
+    return formats.filter(([label,,,aliases=[]]) => [label,...aliases].some(s => s.toLowerCase().replace(/[ -]/g,"").startsWith(query)));
+  }
+
+  choose(format, cx) {
+    const [label, markup, cursor] = format;
+    if (label === "Divider") return this.replaceBlock([markup,""],1,0,cx);
+    this.replaceBlock([markup], 0, cursor, cx);
+    if (label === "Image") this.importImage("clipboard", cx);
+  }
+
+  splitAt(before, after, cx) {
+    if (!structured(this.active.text) && !structured(after)) {
+      const previous = this.snapshot();
+      this.active.text = before + "\n" + after;
+      this.syncing = true;
+      this.input.set_value(this.active.text);
+      const caret = before.length + 1;
+      this.input.set_selected_range({start:caret,end:caret});
+      this.syncing = false;
+      this.commit(cx,previous);
+      return;
+    }
+    const prefix = before.match(listPrefix);
+    if (prefix?.[0] === before && !after) {
+      const out = prefix[1] ? before.slice(Math.min(2,prefix[1].length)) : "";
+      this.replaceBlock([out], 0, out.length, cx);
+      return;
+    }
+    let next = "";
+    if (prefix) {
+      const [, indent, marker, space, checkbox] = prefix;
+      const number = marker.match(/^(\d+)([.)])$/);
+      const bullet = number ? Number(number[1]) + 1 + number[2] : marker;
+      next = indent + bullet + space + (checkbox ? "[ ] " : "");
+    }
+    this.replaceBlock([before, next + after], 1, next.length, cx);
+  }
+
+  enter(cx, before, after) {
+    const choice = this.choices()[this.menuIndex];
+    if (choice) {
+      this.choose(choice, cx);
+      return;
+    }
+    if (before !== undefined) return this.splitAt(before,after,cx);
+    const { start, end } = this.sourceRange();
+    this.splitAt(this.active.text.slice(0, start), this.active.text.slice(end), cx);
+  }
+
+  key(event, cx) {
+    const chord = event.keystroke;
+    if (this.hint && chord !== "tab" && chord !== "escape") { this.dismiss(); cx.notify(); }
+    if (this.hint && (chord === "tab" || chord === "escape")) {
+      const text = this.hint;
+      this.dismiss();
+      if (chord === "tab" && this.atEnd() && this.callbacks.context()?.key === this.hintKey) this.insert(text,cx);
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+    if (["left","right","up","down","home","end","escape"].includes(chord)) { this.dismiss(); cx.notify(); }
+    const choices = this.choices();
+    if (choices.length && chord === "escape") {
+      this.hideFormats = true;
+      cx.notify();
+    } else if ((chord === "tab" || chord === "shift-tab") && listPrefix.test(this.active.text)) {
+      const old = this.active.text;
+      const indent = old.match(listPrefix)[1];
+      const text = chord === "tab" ? "  " + old : old.slice(Math.min(2,indent.length));
+      if (text !== old) this.replaceBlock([text],0,this.sourceRange().end + text.length - old.length,cx);
+    } else if (choices.length && (chord === "up" || chord === "down")) {
+      this.menuIndex = (this.menuIndex + choices.length + (chord === "up" ? -1 : 1)) % choices.length;
+      this.formatScroll.scroll_to_item(this.menuIndex);
+      cx.notify();
+    } else if (chord === "cmd-z") {
+      this.restore(this.undo, this.redo, cx);
+    } else if (chord === "cmd-shift-z" || chord === "cmd-y") {
+      this.restore(this.redo, this.undo, cx);
+    } else if (chord === "cmd-enter" && taskPrefix(this.active.text)) {
+      this.toggleTask(this.active,cx);
+    } else if (chord === "cmd-enter") {
+      this.replaceBlock([this.active.text, ""], 1, 0, cx);
+
+    } else if (chord === "backspace") {
+      const { start, end } = this.input.selected_range();
+      const index = this.blocks.indexOf(this.active);
+      if (start !== 0 || end !== 0) return;
+      if (listPrefix.test(this.active.text)) {
+        const prefix = this.active.text.match(listPrefix);
+        const skip = prefix[1] ? Math.min(2,prefix[1].length) : prefix[0].length;
+        this.replaceBlock([this.active.text.slice(skip)],0,0,cx);
+        cx.stop_propagation();
+        return;
+      }
+      if (index === 0) return;
+      const previous = this.snapshot();
+      const above = this.blocks[index - 1];
+      const offset = above.text.length;
+      above.text += this.active.text;
+      this.blocks.splice(index, 1);
+      this.activate(above, offset, cx);
+      this.commit(cx, previous);
+    } else {
+      return;
+    }
+    cx.stop_propagation();
+  }
+
+  importImage(source, cx, anchor = this.active) {
+    this.callbacks.image(source, cx, (relative, insertCx) => {
+      if (this.released || !relative || /[\r\n<>]/.test(relative)) return;
+      const previous = this.snapshot();
+      const index = this.blocks.indexOf(anchor);
+      const markup = "![](<" + relative + ">)";
+      if (index >= 0 && !anchor.text) {
+        anchor.text = markup;
+        if (anchor === this.active) {
+          const next = this.block("");
+          this.blocks.splice(index + 1, 0, next);
+          this.activate(next, 0, insertCx);
+        }
+      } else {
+        this.blocks.splice(index < 0 ? this.blocks.length : index + 1, 0, this.block(markup));
+      }
+      this.commit(insertCx, previous);
+    });
+  }
+
+  toggleTask(block,cx) {
+    const check = block.text.match(task);
+    if (!check) return;
+    const previous = this.snapshot();
+    const offset = check[1].length;
+    block.text = block.text.slice(0,offset) + (check[2] === " " ? "x" : " ") + block.text.slice(offset+1);
+    this.commit(cx,previous);
+  }
+
+  checkbox(block,t) {
+    const done = block.text.match(task)[2] !== " ";
+    return Checkbox.new(block.id+"-task").checked(done).tab_stop(true).focus(s => s.bg(t.selected)).flex_none().size(22).flex().items_center().justify_center()
+      .cursor_pointer().accessibility_label("Task "+block.text.slice(taskPrefix(block.text).length))
+      .on_change((_,cx) => { cx.stop_propagation(); this.toggleTask(block,cx); })
+      .child(div().size(15).flex().items_center().justify_center().rounded(4).border_1().border_color(done ? t.accent : t.dim)
+        .when(done, el => el.bg(t.accent).child(div().text_size(11).text_color(t.background).child("✓"))));
+  }
+
+  marker(block,t) {
+    if (taskPrefix(block.text)) return this.checkbox(block,t);
+    const marker = block.text.match(listPrefix)[2];
+    return div().min_w(18).flex_none().text_color(t.muted).line_height("19px")
+      .child(/^\d/.test(marker) ? marker : "•");
+  }
+
+  readBlock(block, t) {
+    const row = h_flex().gap(8).items_start().w_full();
+    const attachment = block.text.match(imageLine);
+    const relative = attachment?.[1] ?? attachment?.[2];
+    const path = relative && this.callbacks.imagePath(relative);
+    if (path) {
+      return row.child(Button.new(block.id+"-preview").tab_stop(true).focus(s => s.bg(t.selected)).accessibility_label("Preview attached image").cursor_pointer()
+        .on_click((_event, cx) => {
+          cx.stop_propagation();
+          this.callbacks.preview(relative, cx);
+        })
+        .child(image(path).w(260).h(156).rounded(4)));
+    }
+
+    const check = block.text.match(task);
+    let markdown = structured(block.text) ? block.text : block.text.replace(/([^\n ])\n(?=[^\n])/g,"$1  \n");
+    if (markerPrefix(block.text)) {
+      row.child(this.marker(block,t));
+      if (check && check[2] !== " ") row.text_color(t.dim).line_through();
+      markdown = block.text.slice(markerPrefix(block.text).length);
+    }
+    if (!fenceStart.test(markdown)) {
+      markdown = markdown.replace(/\[\[([^\]\r\n]+)\]\]/g, (_, title) => {
+        const label = title.replace(/([\\\[*_`])/g, "\\$1");
+        const target = encodeURIComponent(title).replace(/\(/g, "%28").replace(/\)/g, "%29");
+        return "[" + label + "](herdr-note:" + target + ")";
+      });
+    }
+    return row.child(markdown.trim()
+      ? TextView.markdown(block.id + "-markdown", markdown).raw_html(false).scrollable(false)
+        .w_full().on_link_click((url, cx) => {
+          if (url.startsWith("herdr-note:")) {
+            let title;
+            try { title = decodeURIComponent(url.slice("herdr-note:".length)); }
+            catch (_) { return; }
+            this.callbacks.link(title, cx);
+          } else if (/^(https?:|mailto:)/i.test(url)) {
+            cx.open_url(url);
+          }
+        })
+      : div().h(22).w_full());
+  }
+
+  render(t) {
+    const choices = this.choices();
+    return v_flex().id(this.id).size_full().min_h(0).overflow_y_scrollbar()
+      .track_scroll(this.scroll).px(4).py(2)
+      .on_drop((event, cx) => {
+        const anchor = this.active;
+        for (const path of event.paths) this.importImage(path, cx, anchor);
+      })
+      .children(this.blocks.map(block => {
+        const indent = block.text.match(listPrefix)?.[1].length || 0;
+        const row = v_flex().id(block.id).w_full().flex_shrink_0().py(1)
+          .when(Boolean(markerPrefix(block.text)), el => el.pl(Math.min(80,indent*9)))
+          .when(/^#{1,6} /.test(block.text) && block !== this.blocks[0], el => el.pt(8));
+        if (!this.editing || block !== this.active) {
+          return row.role("button").accessibility_label("Edit "+(block.text.slice(0,64) || "empty line"))
+            .tab_stop(true).focus(s => s.bg(t.hover))
+            .on_key_down((event,cx) => {
+              if (event.key === "enter" || event.key === "space") {
+                this.activate(block,block.text.length,cx);
+                cx.stop_propagation();
+              }
+            }).cursor_pointer().on_click((_event, cx) => this.activate(block, block.text.length, cx))
+            .child(this.readBlock(block, t));
+        }
+        const field = row.on_key_down((event, cx) => this.key(event, cx))
+          .relative()
+          .when(!this.body, el => el.child(div().absolute().left(1).top(1).text_color(t.dim).child("Start writing or type / for blocks")))
+          .child(h_flex().w_full().items_start().gap(8)
+            .when(Boolean(markerPrefix(block.text)), el => el.child(this.marker(block,t)))
+            .child(Textarea.new(this.input).accessibility_label("Note body").flex_1().min_w(0).text_size(14).line_height("19px").text_color(t.foreground)
+              .token(token => div().text_color(t.dim).text_size(14).line_height("19px").truncate()
+                .max_w(Math.max(24,token.available_width)).child(token.token.label))
+              .on_token_click((_,cx) => this.key({keystroke:"tab"},cx))))
+          .when(Boolean(this.warning), el => el.child(div().text_size(11).text_color(t.dim).child(this.warning)));
+        if (!choices.length) return field;
+        const menu = v_flex().id(block.id+"-formats").w(216).max_h(286).p(5).gap(2)
+          .overflow_y_scrollbar().track_scroll(this.formatScroll).rounded(9).shadow_lg()
+          .bg(t.popover).border_1().border_color(t.border)
+          .on_mouse_down_out((_,cx) => { this.hideFormats = true; cx.notify(); })
+          .children(choices.map((format,index) =>
+            Button.new(block.id+"-format-"+index).flex().items_center().justify_start().text_left().flex_none()
+              .w_full().h(29).px(8).gap(8).rounded(5).cursor_pointer().accessibility_label(format[0])
+              .when(index === this.menuIndex, el => el.bg(t.selected))
+              .hover(s => s.bg(t.hover)).text_color(t.foreground)
+              .child(div().w(24).text_color(t.muted).child(["H1","☐","•","1.","H2","H3","―","❯","<>","▧"][formats.indexOf(format)]))
+              .child(format[0]).on_click((_,cx) => { cx.stop_propagation(); this.choose(format,cx); })));
+        return Popup.new(block.id+"-picker",field).w_full().anchor("top_left").content(menu);
+      }))
+      .child(div().id(this.id+"-blank").flex_1().min_h(32).w_full().cursor_text()
+        .on_click((_,cx) => this.resume(cx)));
+  }
+}

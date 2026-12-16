@@ -1,0 +1,84 @@
+#!/bin/bash
+export PATH="$HOME/.local/bin:$HOME/.volta/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+umask 077
+# Start an interactive Herdr helper and verify its tab before returning.
+set -euo pipefail
+hc="$(command -v hc)"
+app="$(command -v herdr-app)"
+jq="$(command -v jq)"
+parent=${HC_TERMINAL_ID:?Run inside a Herdr terminal}
+mode=worker
+allow_agents=false
+lifetime=(--bg)
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --handoff)
+      mode=handoff
+      ;;
+    --allow-agents)
+      allow_agents=true
+      ;;
+    *) break ;;
+  esac
+  shift
+done
+if [[ $mode == handoff ]]; then
+  lifetime+=(--outlive-parent)
+  if [[ $# -eq 3 ]]; then
+    set -- "$1" "$2" codex-lead "$3"
+  fi
+fi
+if [[ $# -ne 4 || -z "$1" || ! -d "$2" || -z "$4" ]]; then
+  echo 'Usage: hc-visible [--handoff] [--allow-agents] NAME DIRECTORY [TEMPLATE] "task" (template required for workers)' >&2
+  exit 2
+fi
+name=$1
+folder=$2
+role=$3
+task=$4
+trap 'echo "hc-visible failed for $name. Inspect hc ls before retrying." >&2' ERR
+"$hc" templates | "$jq" -e --arg role "$role" 'any(.templates[]; .name==$role)' >/dev/null || {
+  echo "Unknown Herdr template: $role" >&2
+  exit 2
+}
+parent_space() {
+  "$app" ls | "$jq" -ec --arg p "$parent" '
+    [.spaces[] | select(any(.tabs[].terminals[]; .terminal==$p))] |
+    select(length==1) | .[0] | {id,tab:(.tabs[] | select(.active) | .id)}'
+}
+parent_space >/dev/null
+if [[ $mode == worker ]]; then
+  task="$task Report with hc send $parent when done or stuck."
+  if [[ $allow_agents == false ]]; then
+    task="$task Do not start other agents."
+  fi
+fi
+reply=$("$hc" run --json "${lifetime[@]}" --label "hybrid.owner=$parent" --label "hybrid.mode=$mode" --name "$name" --cwd "$folder" "$role" "$task")
+id=$("$jq" -er '.address | select(test("^t[0-9a-z]+$"))' <<<"$reply")
+echo "Started $name ($id) under $parent" >&2
+trap 'echo "Inspect hc get $id and hc read $id before retrying. Do not start another copy." >&2' ERR
+child=$("$hc" get "$id")
+"$jq" -e --arg parent "$parent" --arg name "$name" '.parent==$parent and .name==$name and .state=="live"' <<<"$child" >/dev/null
+# terminal.keep attaches to the selected space, which can change during startup.
+target=$(parent_space)
+space=$("$jq" -er .id <<<"$target")
+previous=$("$jq" -er .tab <<<"$target")
+original=$("$app" status | "$jq" -er .space)
+if [[ "$original" != "$space" ]]; then
+  "$app" do space.select --id "$space" >/dev/null
+fi
+[[ $("$app" status | "$jq" -er .space) == "$space" ]]
+opened=$("$app" do terminal.keep --terminal "$id" --place tab)
+tab=$("$jq" -er '.tab | select(length>0)' <<<"$opened")
+if [[ "$previous" != "$tab" && "$("$app" status | "$jq" -r '.tab')" == "$tab" ]]; then
+  "$app" do tab.select --id "$previous" >/dev/null
+  if [[ "$original" != "$space" && "$("$app" status | "$jq" -r '.tab')" == "$previous" ]]; then
+    "$app" do space.select --id "$original" >/dev/null
+  fi
+fi
+"$app" ls | "$jq" -ec --arg id "$id" --arg tab "$tab" --arg space "$space" --arg p "$parent" '
+  .spaces[] | select(.id==$space and any(.tabs[].terminals[]; .terminal==$p)) as $s |
+  $s.tabs[] | select(.id==$tab and any(.terminals[]; .terminal==$id)) |
+  {space:$s.name,tab:.name,terminal:$id}'
+"$hc" get "$id" | "$jq" -ec --arg tab "$tab" 'select(.labels["herdr.tab"]==$tab and .keep==true and .state=="live" and .status.app!=null) | {parent,notify,status}'
+"$jq" -e '.first_message.sent == true' <<<"$reply" >/dev/null

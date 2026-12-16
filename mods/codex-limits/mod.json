@@ -1,0 +1,2 @@
+{ "place": "none", "overlay": { "kind": "popup", "width": 330, "height": 272 },
+  "palette": [{ "title": "Codex plan usage", "command": "mod.open", "args": { "name": "codex-limits" }, "words": "limits quota usage" }] }

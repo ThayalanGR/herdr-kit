@@ -1,0 +1,157 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+KIT = ROOT / "herdr-kit"
+
+
+class KitTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="kit test ")
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.app = self.home / ".config/herdr-app"
+        self.bin = self.home / ".local/bin"
+        self.cfg = self.home / ".config/herdr-kit/config.json"
+        self.cfg.parent.mkdir(parents=True)
+        self.bin.mkdir(parents=True)
+        self.env = {**os.environ, "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1"}
+        for exe in ["jq", "codex", "claude", "herdr-app", "hc"]:
+            path = self.bin / exe
+            path.write_text('#!/bin/sh\nexit 0\n')
+            path.chmod(0o700)
+        (self.app / "layouts").mkdir(parents=True)
+        (self.app / "layouts/main.json").write_text(json.dumps({"id": "root", "children": [
+            {"id": "tabs", "content": {"mod": "sheet-tabs"}},
+            {"id": "sheet", "children": []}, {"id": "work-bottom", "children": []}]}))
+        stock = self.app / "mods/sheet-tabs"
+        stock.mkdir(parents=True)
+        for name in ["sidebar.js", "foot-left.svg", "foot-right.svg"]:
+            (stock / name).touch()
+        self.keys = self.app / "keys.json"
+        self.keys.write_text('{"global":{"cmd-t":"tab.new"}}')
+        self.notes = self.app / "mods/notes/main.js"
+        self.layout = self.app / "layouts/herdr-kit.json"
+
+    def call(self, *cmd, fail=False, cwd=None):
+        result = subprocess.run(cmd, env=self.env, cwd=cwd or self.home, capture_output=True, text=True)
+        self.assertEqual(bool(result.returncode), fail, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_lifecycle(self):
+        self.call(KIT, "plan")
+        self.assertFalse(self.layout.exists())
+        self.call(KIT, "install")
+        self.assertIn("Already current", self.call(self.bin / "herdr-kit", "install"))
+        self.assertTrue(self.notes.exists())
+        self.assertIn("codex-limits", self.layout.read_text())
+        self.assertNotIn("claude-limits", self.layout.read_text())
+        self.assertTrue((self.app / "mods/codex-limits/refresh.svg").exists())
+        self.assertNotIn("/Users/", (self.home / ".config/herdr-core/templates/codex-lead.md").read_text().replace(str(self.home), ""))
+        keys = json.loads(self.keys.read_text())
+        keys["global"]["custom"] = "user"
+        self.keys.write_text(json.dumps(keys))
+        self.cfg.write_text('{"notes":false,"awake":false,"codex_usage":false,"hybrid":false}')
+        self.call(KIT, "install")
+        self.assertFalse(self.notes.exists())
+        self.assertNotIn("status-plans", self.layout.read_text())
+        self.call(KIT, "rollback")
+        self.assertTrue(self.notes.exists())
+        self.call(KIT, "uninstall")
+        self.assertFalse(self.layout.exists())
+        self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new", "custom": "user"}})
+
+    def test_adopt_and_drift(self):
+        self.notes.parent.mkdir()
+        self.notes.write_text("existing")
+        self.call(KIT, "install", fail=True)
+        self.assertFalse(self.layout.exists())
+        self.call(KIT, "install", "--adopt")
+        original = self.notes.read_bytes()
+        self.notes.write_text("manual edit")
+        self.call(KIT, "install", "--adopt", fail=True)
+        self.call(KIT, "uninstall", fail=True)
+        self.notes.write_bytes(original)
+        self.call(KIT, "uninstall")
+        self.assertEqual(self.notes.read_text(), "existing")
+
+    def test_shortcut_collision(self):
+        self.keys.write_text('{"global":{"cmd-shift-n":"mine"}}')
+        self.call(KIT, "install", "--adopt", fail=True)
+        self.assertFalse(self.notes.exists())
+
+    def test_redirect(self):
+        self.notes.parent.mkdir()
+        self.notes.symlink_to(self.keys)
+        self.call(KIT, "install", "--adopt", fail=True)
+        self.assertFalse(self.layout.exists())
+
+    def test_hooks(self):
+        hooks = self.home / ".claude/settings.json"
+        hooks.parent.mkdir()
+        hooks.write_text('{"hooks":{"Stop":[{"name":"mine"}]}}')
+        self.cfg.write_text('{"tab_titles":true,"claude_usage":true}')
+        self.call(KIT, "install")
+        self.assertEqual(len(json.loads(hooks.read_text())["hooks"]["Stop"]), 2)
+        self.call(KIT, "uninstall")
+        self.assertEqual(json.loads(hooks.read_text())["hooks"], {"Stop": [{"name": "mine"}]})
+
+    def test_service_failure_restores_files(self):
+        self.cfg.write_text('{"bridge":true}')
+        ctl = self.bin / "launchctl"
+        ctl.write_text("#!/bin/sh\nexit 1\n")
+        ctl.chmod(0o700)
+        self.call(KIT, "install", fail=True)
+        self.assertFalse(self.layout.exists())
+        self.assertFalse(self.notes.exists())
+        self.assertFalse((self.home / ".local/share/herdr-kit/state.json").exists())
+        self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new"}})
+
+    def test_note_storage(self):
+        note = dict(id="kitexample1234", title="Demo", tags="", body="hello", folder="",
+                    archived=False, trashed=0, pinned=False, revision=None)
+        tool = ROOT / "bin/herdr-notes"
+        saved = json.loads(self.call(tool, "save", json.dumps(note)))
+        self.call(tool, "save", json.dumps({**saved, "folder": "Group"}))
+        self.assertEqual(len(json.loads(self.call(tool, "list"))), 1)
+
+    def test_signed_updates(self):
+        self.call(KIT, "install")
+        source = self.home / "mirror"
+        source.mkdir()
+        for f in ("herdr-kit", "defaults.json", "preferences.json", "layout.json"):
+            shutil.copy2(ROOT / f, source)
+        for d in ("mods", "skills", "templates", "bin", "bridge"):
+            shutil.copytree(ROOT / d, source / d)
+        key = self.home / "fixture"
+        self.call("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
+        origin = "https://github.com/fixture/example.git"
+        self.call(KIT, "trust", "--repository", origin, "--public-key", key.with_suffix(".pub"))
+        self.call("git", "config", "--file", self.home / ".gitconfig", f"url.{source}.insteadOf", origin)
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        def git(*args):
+            return self.call("git", *args, cwd=source)
+        git("init", "-qb", "main")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "gpg.format", "ssh")
+        git("config", "user.signingkey", str(key))
+        (source / "VERSION").write_text("99.1.0\n")
+        git("add", ".")
+        git("commit", "-qm", "fixture")
+        git("tag", "-a", "v99.1.0", "-m", "unsigned")
+        git("update-ref", "refs/tags/published-v99.1.0", "refs/tags/v99.1.0")
+        self.call(KIT, "update", fail=True)
+        git("tag", "-fs", "v99.1.0", "-m", "signed")
+        self.call(KIT, "check", fail=True)
+        git("update-ref", "refs/tags/published-v99.1.0", "refs/tags/v99.1.0")
+        self.assertIn("Verified v99.1.0", self.call(KIT, "check"))
+        self.assertIn("Installed Herdr Kit 99.1.0", self.call(KIT, "update"))
+        self.assertIn("Already current", self.call(KIT, "update"))
+        self.call(KIT, "rollback")
+        self.assertIn("Verified v99.1.0", self.call(KIT, "check"))

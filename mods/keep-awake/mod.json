@@ -1,0 +1,5 @@
+{ "place": "none", "overlay": { "kind": "popup", "width": 300, "height": 300 },
+  "palette": [
+    { "title": "Keep awake…", "command": "mod.open", "args": { "name": "keep-awake" }, "words": "caffeinate sleep lid awake" },
+    { "title": "Lid-closed mode: toggle", "command": "keep-awake.lid-toggle", "words": "caffeinate sleep lid awake commute" }
+  ] }
