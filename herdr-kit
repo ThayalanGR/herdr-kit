@@ -97,15 +97,16 @@ def layout(cfg):
         nodes["tabs"]["content"]["mod"] = "sheet-tabs-notes"
         nodes["sheet"]["children"].append(parts["notes"])
     status = parts["status"]
-    plans, awake = status["children"]
+    plans, awake, _ = status["children"]
     plans["children"] = [block for block, key in zip(plans["children"], ["claude_usage", "codex_usage"])
                          if cfg[key]]
     if not cfg["awake"]:
         status["children"].remove(awake)
-    if plans["children"] or cfg["awake"]:
-        require(not nodes["work-bottom"]["children"], "Stock footer already in use")
-        nodes["work-bottom"].clear()
-        nodes["work-bottom"].update(status)
+    if not plans["children"]:
+        plans["id"] = "status-spacer"
+    require(not nodes["work-bottom"]["children"], "Stock footer already in use")
+    nodes["work-bottom"].clear()
+    nodes["work-bottom"].update(status)
     return base
 
 

@@ -61,6 +61,18 @@
           "mod": "keep-awake"
         },
         "min": 120
+      },
+      {
+        "id": "status-kit-settings",
+        "type": "block",
+        "size": {
+          "px": 28
+        },
+        "min": 28,
+        "max": 28,
+        "content": {
+          "mod": "kit-settings"
+        }
       }
     ],
     "padding": [

@@ -60,6 +60,19 @@ class KitTest(unittest.TestCase):
             finally:
                 bundle.parent.chmod(0o700)
 
+    def test_settings_shortcut(self):
+        for mask in range(8):
+            with self.subTest(mask=mask):
+                flags = {key: bool(mask & bit) for bit, key in
+                         [(1, "claude_usage"), (2, "codex_usage"), (4, "awake")]}
+                self.cfg.write_text(json.dumps(flags))
+                self.call(KIT, "install")
+                footer = json.loads(self.layout.read_text())["children"][-1]["children"]
+                self.assertEqual(footer[-1]["content"]["mod"], "kit-settings")
+                self.assertEqual(footer[-1]["size"]["px"], footer[-1]["min"])
+                self.assertEqual(footer[-2]["id"] == "status-awake", flags["awake"])
+                self.assertEqual(len(footer[0]["children"]), (mask & 1) + bool(mask & 2))
+
     def test_lifecycle(self):
         self.call(KIT, "plan")
         self.assertFalse(self.layout.exists())

@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { Button, Switch, h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, exec, home, props, theme } from "herdr";
+import { checking, closeOverlay, exec, home, props, run, theme } from "herdr";
 
 const FEATURES = [
   ["Workspace", [
@@ -60,6 +60,8 @@ function button(t, id, label, action, { disabled = false, primary = false, selec
 
 export default class KitSettings extends View {
   init(_props, cx) {
+    this.launcher = !props()?.overlay;
+    if (this.launcher) return;
     this.handle = cx.focus_handle();
     this.page = "features";
     this.status = null;
@@ -188,6 +190,19 @@ export default class KitSettings extends View {
 
   render() {
     const t = theme();
+    if (this.launcher) {
+      const label = "Herdr Kit Settings";
+      return h_flex().size_full().items_center().justify_center()
+        .child(Button.new("kit-settings-launcher").tab_stop(true).accessibility_label(label).tooltip(label)
+          .flex().size(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+          .text_color(t.muted).hover(s => s.bg(t.raised).text_color(t.foreground))
+          .focus(s => s.bg(t.selected).text_color(t.accent))
+          .on_click((_event, cx) => {
+            cx.stop_propagation();
+            run("mod.open", { name: "kit-settings" });
+          })
+          .child(svg("mods/workspace-chrome/settings.svg").size(15)));
+    }
     const busy = Boolean(this.pending);
     const count = Object.keys(this.changes).length;
     const root = v_flex().id("kit-settings").role("dialog").accessibility_label("Herdr Kit Settings")
