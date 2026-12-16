@@ -36,7 +36,7 @@
       <p>Hand off tasks between agents, track plan limits, share notes across tabs and keep your Mac awake during long runs.</p>
       <div class="actions">
         <a class="primary" href="#quickstart">Install Herdr Kit <span aria-hidden="true">↓</span></a>
-        <a class="secondary" href="https://github.com/ThayalanGR/herdr-kit/releases/latest">GitHub releases <span aria-hidden="true">↗</span></a>
+        <a class="secondary" href="#release">What’s new in 0.2.1 <span aria-hidden="true">↓</span></a>
       </div>
     </section>
 
@@ -108,6 +108,17 @@
             <p>In Herdr, open the layout switcher with <kbd>⌘⇧L</kbd> and select <strong>Herdr Kit</strong>.</p>
           </div>
         </details>
+        <details id="release">
+          <summary>What’s new in 0.2.1 <span>Agent startup, plan usage and setup</span></summary>
+          <div class="doc-content">
+            <dl class="definitions">
+              <dt>Watch your agent start</dt><dd>Hybrid opens the worker tab while the agent starts. If a prompt blocks delivery, inspect that tab before retrying.</dd>
+              <dt>Keep both meters in view</dt><dd>Claude and Codex share the available space. On narrow windows, click a meter to see reset times and the full breakdown.</dd>
+              <dt>Find Kit Settings</dt><dd>Click the stacked layers icon at the bottom right, even when all widgets are off. Features lists missing tools before you apply changes.</dd>
+            </dl>
+            <p><a href="https://github.com/ThayalanGR/herdr-kit/releases/tag/v0.2.1">Release notes and downloads</a> · <a href="#quickstart">Installation guide</a></p>
+          </div>
+        </details>
         <details id="configuration">
           <summary>Configuration <span>Features, preferences and updates</span></summary>
           <div class="doc-content">
@@ -141,6 +152,9 @@
               <li>Use <strong>Copy link</strong> to share the current local Markdown file. For a frozen copy, open the note menu and choose <strong>Copy snapshot link</strong>.</li>
               <li>Paste the link into an agent tab on the same Mac. The agent needs access to the file. A link alone does not sync notes to another device.</li>
             </ol>
+            <p>With Hybrid and Codex enabled, run this from a Herdr terminal in your project folder.</p>
+            <pre><code>hc-visible --handoff review . "Review the current changes"</code></pre>
+            <p>Wait for the launcher to confirm delivery. If the agent needs attention, check its tab before starting another copy.</p>
             <p>For separate review work, see the <a href="https://github.com/ThayalanGR/herdr-kit/blob/main/skills/hybrid/SKILL.md">Hybrid workflow</a> for visible worker tabs and cleanup.</p>
           </div>
         </details>
