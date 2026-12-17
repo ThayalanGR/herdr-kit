@@ -510,3 +510,65 @@ test("drag through several list rows and adjust the last character in place", ()
   assert.equal(e.blocks.length,3);
   assert.equal(e.input.value(),"start");
 });
+
+test("key release crosses rows when the native textarea consumes the press", () => {
+  const e = new Editor("- first\n- second\n- third",{change(){}});
+  e.activate(e.blocks[1],5,cx);
+  e.input.set_selected_range({start:0,end:0});
+  e.render(theme()).props.on_key_up(key("up"),cx);
+  assert.equal(e.active,e.blocks[0]);
+  assert.equal(e.input.selected_range().start,3);
+  e.render(theme()).props.on_key_up(key("down"),cx);
+  assert.equal(e.active,e.blocks[1]);
+  assert.equal(e.input.selected_range().start,3);
+  const row = find(e.render(theme()),n=>n.props.id===e.active.id);
+  row.props.actions.herdr_kit_note_up({},cx);
+  e.render(theme()).props.on_key_up(key("up"),cx);
+  assert.equal(e.active,e.blocks[0]);
+  e.render(theme()).props.on_key_up(key("down"),cx);
+  assert.equal(e.active,e.blocks[1]);
+});
+
+test("window-only drag reaches other rows when a text field captures the pointer", () => {
+  const e = new Editor("- start\n- middle\n- finish",{change(){}});
+  e.activate(e.active,4,cx);
+  e.scroll.offset = () => ({x:0,y:15});
+  const view = e.render(theme());
+  e.blocks.forEach((b,i)=>find(view,n=>n.props.id===b.id).props.on_size_change({height:[32,42,26][i]},cx));
+  const move = (y,pressed_button) => view.props.on_window_mouse_move({
+    local_position:{x:50,y},bounds:{width:300,height:130},pressed_button
+  },cx);
+  move(6);
+  move(7,"left");
+  e.input.set_selected_range({start:2,end:5});
+  move(43,"left");
+  move(73,"left");
+  view.props.on_window_mouse_up[1]({},cx);
+  assert.equal(e.selection(),"art\n- middle\n- finish");
+  assert.deepEqual(e.blocks[1].input.selected_range(),{start:0,end:6});
+  assert.equal(e.dragBlock,null);
+  move(15,"left");
+  assert.equal(e.selection(),"art\n- middle\n- finish");
+});
+
+test("captured reverse drag highlights intermediate rows and one press only moves one row", () => {
+  const e = new Editor("- start\n- middle\n- finish",{change(){}});
+  e.activate(e.blocks[2],5,cx);
+  const view = e.render(theme());
+  e.scroll.offset = () => ({x:0,y:0});
+  const move = (y,pressed_button) => view.props.on_window_mouse_move({
+    local_position:{x:30,y},bounds:{width:300,height:130},pressed_button
+  },cx);
+  move(66);
+  move(65,"left");
+  e.input.set_selected_range({start:0,end:3});
+  move(10,"left");
+  assert.equal(e.selection(),"start\n- middle\n- fin");
+  assert.equal(find(e.render(theme()),n=>n.props.id===e.blocks[1].id).props.bg,"selection");
+  view.props.on_window_mouse_up[1]({},cx);
+  e.key(key("escape"),cx);
+  const row = find(e.render(theme()),n=>n.props.id===e.active.id);
+  row.props.on_key_down(key("down"),cx);
+  e.render(theme()).props.on_key_up(key("down"),cx);
+  assert.equal(e.active,e.blocks[1]);
+});

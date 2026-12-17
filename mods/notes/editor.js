@@ -117,7 +117,11 @@ export default class Editor {
       this.dismiss();
       cx.notify();
     });
-    input.on("change", (_,cx) => { if (this.active === block) this.inputChanged(cx); });
+    input.on("change", (_,cx) => {
+      if (this.active !== block || this.syncing) return;
+      this.inputChanged(cx);
+      this.rememberCaret();
+    });
     input.on("paste_other", (_,cx) => this.importImage("clipboard",cx,block));
     return block;
   }
@@ -170,11 +174,12 @@ export default class Editor {
     this.range = null;
     for (const block of this.blocks) {
       const end = block.input.selected_range().end;
+      block.covered = false;
       block.input.set_selected_range({start:end,end});
     }
   }
 
-  selectRange(anchor,head,cx) {
+  selectRange(anchor,head,cx,drag = false) {
     this.dismiss();
     this.contextMenu = null;
     this.range = {anchor,head};
@@ -183,10 +188,11 @@ export default class Editor {
     for (const block of this.blocks) {
       const left = offset + prefixOf(block.text).length;
       const clamp = pos => Math.min(block.input.value().length,Math.max(0,pos-left));
+      block.covered = start <= left && end >= offset + block.text.length && start < end;
       block.input.set_selected_range({start:clamp(start),end:clamp(end)});
       offset += block.text.length + 1;
     }
-    this.focus();
+    if (!drag) this.focus();
     cx.notify();
   }
 
@@ -228,6 +234,7 @@ export default class Editor {
     if (extend) this.selectRange(anchor,pos,cx);
     else this.atOffset(pos,cx);
     this.column = column;
+    if (!extend) this.scroll.scroll_to_item(this.blocks.indexOf(this.active));
   }
 
   capture(text,cx) {
@@ -294,7 +301,7 @@ export default class Editor {
     this.input.set_selected_range({ start:clamp(offset), end:clamp(selectionEnd) });
     this.syncing = false;
     this.focus();
-
+    this.rememberCaret();
     cx.notify();
   }
 
@@ -591,8 +598,71 @@ export default class Editor {
     } else this.replaceBlock([prefix+next],0,offset,cx,offset+selected.length);
   }
 
+  rememberCaret() {
+    this.lastCaret = {block:this.active,...this.input.selected_range()};
+  }
+
+  keyReleased(event,cx) {
+    const chord = event.keystroke;
+    const handled = this.handledArrow;
+    this.handledArrow = null;
+    if (!this.inputFocused) return;
+    // Native text fields can consume Up/Down before the row sees key-down.
+    if (handled !== chord && /^(shift-)?(up|down)$/.test(chord)) {
+      const up = chord.endsWith("up");
+      const value = this.input.value();
+      const current = this.input.selected_range();
+      const prior = this.lastCaret?.block === this.active ? this.lastCaret : current;
+      const pos = up ? prior.start : prior.end;
+      const edge = up ? !value.slice(0,pos).includes("\n") : !value.slice(pos).includes("\n");
+      const movedWithin = current.start !== pos && current.start > 0 && current.start < value.length;
+      if (this.range || this.choices().length || (edge && !movedWithin)) {
+        if (!this.range) this.input.set_selected_range({start:pos,end:pos});
+        this.key(event,cx);
+        this.handledArrow = null;
+      } else this.column = null;
+    }
+    this.rememberCaret();
+  }
+
+  extendDrag(block,cx) {
+    const from = this.dragBlock;
+    if (!from || from === block) return;
+    const forward = this.offset(from) < this.offset(block);
+    const selected = from.input.selected_range();
+    const anchor = this.range?.anchor ?? this.offset(from)+prefixOf(from.text).length+
+      (forward ? selected.start : selected.end);
+    const head = this.offset(block)+(forward ? block.text.length : prefixOf(block.text).length);
+    if (this.range?.head !== head) this.selectRange(anchor,head,cx,true);
+  }
+
+  pointerMove(event,cx) {
+    const {x,y} = event.local_position;
+    const inside = x >= 0 && y >= 0 && x < event.bounds.width && y < event.bounds.height;
+    if (event.pressed_button !== "left") {
+      this.dragBlock = null;
+      this.pointerInside = inside;
+      return;
+    }
+    // The native textarea can capture the entire drag, including its first press.
+    if (!this.dragBlock && this.pointerInside && this.inputFocused) {
+      this.dragBlock = this.active;
+      this.clearRange();
+    }
+    if (!this.dragBlock || !inside) return;
+    let remaining = y + this.scroll.offset().y - 2;
+    for (const block of this.blocks) {
+      remaining -= block.height ?? 24;
+      if (remaining < 0) {
+        this.extendDrag(block,cx);
+        break;
+      }
+    }
+  }
+
   key(event, cx) {
     const chord = event.keystroke;
+    if (/^(shift-)?(up|down)$/.test(chord)) this.handledArrow = chord;
     if (!navigation.includes(chord)) this.column = null;
     if (this.contextMenu && chord === "escape") {
       this.contextMenu = null;
@@ -824,7 +894,15 @@ export default class Editor {
   render(t) {
     const choices = this.range ? [] : this.choices();
     return v_flex().id(this.id).flex_1().w_full().min_w(0).min_h(0).overflow_y_scrollbar()
-      .on_window_mouse_up("left",() => { this.dragBlock = null; })
+      .on_key_up((event,cx) => this.keyReleased(event,cx))
+      .on_window_mouse_move((event,cx) => this.pointerMove(event,cx))
+      .on_window_mouse_up("left",(event,cx) => {
+        if (this.dragBlock && this.range) this.selectRange(this.range.anchor,this.range.head,cx,true);
+        this.dragBlock = null;
+        const point = event.local_position;
+        this.pointerInside = Boolean(point && point.x >= 0 && point.y >= 0 && point.x < event.bounds.width && point.y < event.bounds.height);
+        if (this.inputFocused) this.rememberCaret();
+      })
       .track_scroll(this.scroll).px(4).py(2)
       .on_drop((event, cx) => {
         const anchor = this.active;
@@ -852,15 +930,10 @@ export default class Editor {
             this.column = null;
             this.dragBlock = block;
           })
+          .on_size_change(size => { block.height = size.height; })
+          .when(Boolean(this.range && block.covered && !active), el => el.bg(t.selection))
           .on_mouse_move((event,cx) => {
-            if (event.pressed_button !== "left" || !this.dragBlock || this.dragBlock === block) return;
-            const from = this.dragBlock;
-            const forward = this.offset(from) < this.offset(block);
-            const selected = from.input.selected_range();
-            const anchor = this.range?.anchor ?? this.offset(from)+prefixOf(from.text).length+
-              (forward ? selected.start : selected.end);
-            const head = this.offset(block)+(forward ? block.text.length : prefixOf(block.text).length);
-            if (this.range?.head !== head) this.selectRange(anchor,head,cx);
+            if (event.pressed_button === "left") this.extendDrag(block,cx);
           })
           .when(Boolean(markerPrefix(display)), el => el.pl(Math.min(80,indent*9)))
           .when(/^#{1,6} /.test(display) && block !== this.blocks[0], el => el.pt(8));
