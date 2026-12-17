@@ -63,7 +63,9 @@ Auto options accept true or false. Set `models` to a map of template names to lo
 - `herdr-kit rollback` restores the previous managed installation and pauses scheduled updates. Use `herdr-kit resume` when ready.
 - Switch back to the stock layout before `herdr-kit uninstall`. Notes, personal configuration and update trust remain on disk.
 
-Develop in the checkout. Run `bash tests/check.sh`, then `./herdr-kit plan` and `./herdr-kit install` from the checkout. Installed files are managed copies. [Operations and releases](docs/operations.md) · [Audit](docs/audit.md) · [Notices](NOTICE)
+Follow the [Mac development guide](docs/development.md) to verify agent access, test a checkout and hand work to another Mac. Installed files are managed copies.
+
+[Operations and releases](docs/operations.md) · [Audit](docs/audit.md) · [Notices](NOTICE)
 
 ## Contributing
 
