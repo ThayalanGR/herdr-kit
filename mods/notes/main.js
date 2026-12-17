@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, Button, Input, InputState, ScrollHandle, Popover } from "gpui-base";
-import { exec, home, theme, run, checking, nextCommand, focused, spaces, terminals, terminalRows, layout } from "herdr";
+import { exec, readTextFile, writeTextFile, home, theme, run, checking, nextCommand, focused, spaces, terminals, terminalRows, layout } from "herdr";
 import Editor from "./editor.js";
 
 const APPLE_SUGGESTIONS = true;
@@ -11,14 +11,42 @@ const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const cleanPath = raw => (raw || "").split("/").map(s => s.trim()).filter(Boolean).join("/");
 const parentOf = path => path.split("/").slice(0,-1).join("/");
 const under = (path,root) => path === root || path.startsWith(root+"/");
+const folderKey = raw => cleanPath(raw).toLowerCase();
 const tagsOf = n => [...new Set((n.tags || "").split(",").map(s => s.trim().replace(/^#+/,"")).filter(Boolean))];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
 const find = (node, id) => node?.id === id ? node : node?.children?.map(n => find(n,id)).find(Boolean);
 
-async function request(action, payload = {}) {
-  const result = await exec(home() + "/.local/bin/herdr-notes", [action, JSON.stringify(payload)]);
-  if (result.code !== 0) throw Error(result.stderr.trim().slice(-160) || "Notes storage unavailable");
-  return JSON.parse(result.stdout);
+async function request(action, payload, options) {
+  const command = home() + "/.local/bin/herdr-notes";
+  const call = async (args, options) => {
+    const result = await exec(command, args, options);
+    if (result.code !== 0) throw Error(result.stderr.trim().slice(-160) || "Notes storage unavailable");
+    const value = JSON.parse(result.stdout);
+    if (!value?.chunks) return value;
+    const parts = [];
+    try {
+      const dir = value.path.slice(0, value.path.lastIndexOf("/"));
+      for (let i=0; i<value.chunks; i++) {
+        const part = await readTextFile(dir + "/" + i);
+        if (part === null) throw Error("Incomplete Notes response");
+        parts.push(part);
+      }
+      return JSON.parse(parts.join(""));
+    } finally {
+      await exec(command, ["discard", value.path]);
+    }
+  };
+  if (payload === undefined) return call(["--desktop", action], options);
+  const json = JSON.stringify(payload);
+  const {path} = await call(["stage"]);
+  if (typeof path !== "string" || !path) throw Error("Notes staging unavailable");
+  try {
+    await writeTextFile(path, json, null);
+    return await call(["--desktop", action, "--file", path], options);
+  } catch (error) {
+    await exec(command, ["discard", path]).catch(() => {});
+    throw error;
+  }
 }
 
 function button(id, label, action, symbol, active = false) {
@@ -67,10 +95,12 @@ export default class Notes extends View {
     this.page = "";
     this.filter = "Notes";
     if (checking()) return;
+    this.focusHandle = cx.focus_handle();
+    this.popupFocus = cx.focus_handle();
     this.search = this.field("", "Search notes, tags or folders", () => { this.confirm = null; this.listScroll.scroll_to_item(0); });
     this.search.on("submit", (_,cx) => {
       const first = this.rows(this.matches(),this.search.value().trim()).find(row => row.note)?.note;
-      if (first && !first.trashed) { this.open(first); this.editor.focus(); cx.notify(); }
+      if (first && !first.trashed) { this.open(first); this.editor.resume(cx); }
     });
     this.load(cx);
     cx.spawn(async cx => {
@@ -78,7 +108,7 @@ export default class Notes extends View {
         const command = await nextCommand();
         if (command === "focus" && !this.settingsOpen && !this.menuOpen) {
           if (this.page === "browse") this.search.focus();
-          else if (!this.page) this.editor?.focus();
+          else if (!this.page) this.editor?.resume(cx);
         }
         if (command === "settings") {
           if (this.ready) this.showSettings(true);
@@ -179,7 +209,7 @@ export default class Notes extends View {
     store("tabs", this.tabs);
     for (const field of [this.title]) field?.release?.();
     this.title = this.field(note.title, "Untitled", (value,cx) => this.edit(note, {title:value}, cx));
-    this.title.on("submit", (_,cx) => { this.editor.focus(); cx.notify(); });
+    this.title.on("submit", (_,cx) => this.editor.resume(cx));
     if (!this.editors.has(note.id)) {
       const editor = new Editor(note.body, {
         correct: () => this.writing.correct,
@@ -199,9 +229,7 @@ export default class Notes extends View {
             return request("complete",{provider,model,effort,note,prefix});
           }
           if (!APPLE_SUGGESTIONS) return "";
-          const result = await exec(home()+"/.local/bin/herdr-notes-suggest",[JSON.stringify(context)],{timeout:10000});
-          if (result.code !== 0) throw Error("Local suggestions unavailable");
-          return result.stdout.trim();
+          return request("suggest", context, {timeout:10000});
         },
         change: (body,cx) => this.edit(note, {body}, cx),
         imagePath: relative => home() + "/.local/share/herdr-notes/notes/" + relative,
@@ -316,71 +344,86 @@ export default class Notes extends View {
   }
 
   folders() {
-    const paths = new Set();
+    const paths = new Map();
     for (const raw of [...this.folderOrder,...this.notes.filter(n => !n.trashed).map(n => n.folder)]) {
       let prefix = "";
       for (const segment of cleanPath(raw).split("/").filter(Boolean)) {
-        prefix = prefix ? prefix+"/"+segment : segment;
-        paths.add(prefix);
+        const candidate = prefix ? prefix+"/"+segment : segment;
+        const key = folderKey(candidate);
+        if (!paths.has(key)) paths.set(key,candidate);
+        prefix = paths.get(key);
       }
     }
-    return [...paths];
+    return [...paths.values()];
   }
 
   moveNote(n,path,cx) {
     if (cleanPath(n.folder) !== path) this.edit(n,{folder:path},cx);
-    this.collapsed = this.collapsed.filter(p => !under(path,p));
+    this.collapsed = this.collapsed.filter(p => !under(folderKey(path),folderKey(p)));
     store("collapsed",this.collapsed);
     this.menuOpen = false;
   }
 
   saveFolder(path,old,cx) {
-    const next = cleanPath(path);
     const paths = this.folders();
+    const segments = cleanPath(path).split("/");
+    let next = segments.join("/");
     if (!next || next.split("/").length > 12 || next.split("/").some(s => /^\.{1,2}$/.test(s))) {
       this.pickerError = "Use a name or a path up to 12 levels deep.";
       return;
     }
+    const byKey = new Map(paths.map(p => [folderKey(p),p]));
+    for (let depth = segments.length-1; depth > 0; depth--) {
+      const parent = byKey.get(folderKey(segments.slice(0,depth).join("/")));
+      if (parent) {
+        next = parent+"/"+segments.slice(depth).join("/");
+        break;
+      }
+    }
     if (next === old) { this.menuOpen = false; return; }
-    if (paths.includes(next) || (old && under(next,old))) {
+    const from = folderKey(old), to = folderKey(next);
+    if (from !== to && (byKey.has(to) || (from && under(to,from)))) {
       this.pickerError = "Choose an unused path outside this folder.";
       return;
     }
-    const rename = p => old && under(p,old) ? next+p.slice(old.length) : p;
-    if (old && paths.some(p => under(p,old) && rename(p).split("/").length > 12)) {
+    const depth = old.split("/").length;
+    const contains = p => from && under(folderKey(p),from);
+    const rename = p => contains(p) ? [next,...cleanPath(p).split("/").slice(depth)].join("/") : p;
+    if (old && paths.some(p => contains(p) && rename(p).split("/").length > 12)) {
       this.pickerError = "This would exceed 12 folder levels.";
       return;
     }
     this.folderOrder = old ? paths.map(rename) : [...paths,next];
     store("folders",this.folderOrder);
-    this.collapsed = this.collapsed.map(rename).filter(p => !under(next,p));
+    this.collapsed = this.collapsed.map(rename).filter(p => !under(to,folderKey(p)));
     store("collapsed",this.collapsed);
     if (old) for (const note of this.notes) {
-      const path = cleanPath(note.folder);
-      if (under(path,old)) this.edit(note,{folder:rename(path)},cx);
+      if (contains(note.folder)) this.edit(note,{folder:rename(note.folder)},cx);
     }
     this.menuOpen = false;
+    return next;
   }
 
   rows(matches,query) {
     if (query || this.filter === "Trash") return matches.map(note => ({note,depth:0}));
-    const paths = this.filter === "Notes" ? this.folders() : this.folders().filter(p => matches.some(n => under(cleanPath(n.folder),p)));
+    const paths = this.filter === "Notes" ? this.folders() : this.folders().filter(p => matches.some(n => under(folderKey(n.folder),folderKey(p))));
+    const collapsed = new Set(this.collapsed.map(folderKey));
     const groups = new Map([["",[]]]);
     const children = new Map();
     for (const path of paths) {
-      groups.set(path,[]);
+      groups.set(folderKey(path),[]);
       const parent = parentOf(path);
       if (!children.has(parent)) children.set(parent,[]);
       children.get(parent).push(path);
     }
-    for (const note of matches) groups.get(cleanPath(note.folder))?.push(note);
+    for (const note of matches) groups.get(folderKey(note.folder))?.push(note);
     const rows = [];
     const visit = (path,depth) => {
       if (path || paths.length) rows.push({path,depth});
-      if (paths.length && this.collapsed.includes(path)) {
+      if (paths.length && collapsed.has(folderKey(path))) {
         if (path) return;
       } else {
-        for (const note of groups.get(path)) rows.push({note,depth:depth+(paths.length ? 1 : 0)});
+        for (const note of groups.get(folderKey(path))) rows.push({note,depth:depth+(paths.length ? 1 : 0)});
       }
       for (const child of children.get(path) || []) visit(child,path ? depth+1 : depth);
     };
@@ -389,7 +432,7 @@ export default class Notes extends View {
   }
 
   folderRow(t,path,depth) {
-    const closed = this.collapsed.includes(path);
+    const closed = this.collapsed.some(p => folderKey(p) === folderKey(path));
     const label = path.split("/").pop() || "Unfiled";
     const row = h_flex().id("folder-"+path).h(30).flex_none().pl(Math.min(72,depth*14)).items_center()
       .rounded(6).hover(s => s.bg(this.drag ? t.selected : t.hover))
@@ -404,7 +447,7 @@ export default class Notes extends View {
       .tab_stop(true).focus(s => s.bg(t.selected)).cursor_pointer().tooltip(path || label)
       .accessibility_label((closed ? "Expand " : "Collapse ")+label)
       .on_click((_,cx) => {
-        this.collapsed = closed ? this.collapsed.filter(p => p !== path) : [...this.collapsed,path];
+        this.collapsed = closed ? this.collapsed.filter(p => folderKey(p) !== folderKey(path)) : [...this.collapsed,path];
         store("collapsed",this.collapsed);
         cx.notify();
       })
@@ -428,7 +471,7 @@ export default class Notes extends View {
       .when(selected,el => el.child(icon("check")));
   }
 
-  startPick(mode,n,path) {
+  startPick(mode,n,path,cx) {
     this.pickMode = mode;
     this.pickerError = "";
     this.pickInput?.release?.();
@@ -439,7 +482,9 @@ export default class Notes extends View {
       this.applyPick(n,path,cx);
       cx.notify();
     });
-    if (mode !== "row") this.pickInput.focus();
+    if (mode !== "row") cx.timer.after(0, () => {
+      if (this.menuOpen && this.pickInput === input) input.focus();
+    });
   }
 
   picker(t,id,mode,n,path="") {
@@ -452,7 +497,7 @@ export default class Notes extends View {
       this.menuOpen = id;
       this.settingsOpen = false;
       this.editor?.dismiss();
-      this.startPick(mode,n,path);
+      this.startPick(mode,n,path,cx);
     };
     const trigger = h_flex().id("trigger-"+id).role("button").tab_stop(true).items_center().gap(4)
       .h(25).px(5).rounded(5).cursor_pointer().focus(s => s.bg(t.selected)).hover(s => s.bg(t.hover))
@@ -463,6 +508,7 @@ export default class Notes extends View {
       .when(mode === "tags",el => el.child(div().truncate().child(tagList.length ? "#"+tagList.join("  #") : "+ Tag")))
       .when(!crumb,el => el.child(mode === "create" ? icon("folder-plus") : "•••"));
     return Popover.new(id).anchor(crumb ? "top_left" : "top_right").open(open)
+      .when(open,el => el.track_focus(this.popupFocus))
       .on_open_change((v,cx) => { toggle(v,cx); cx.notify(); }).trigger(trigger)
       .content(open ? this.pickerContent(t,id,n,path) : div());
   }
@@ -478,15 +524,18 @@ export default class Notes extends View {
       this.pickInput.set_value("");
       this.pickInput.focus();
     } else if (this.pickMode === "move") {
-      const next = this.folders().find(p => p.toLowerCase() === cleanPath(text).toLowerCase()) || cleanPath(text);
-      if (!next) return;
-      if (!this.folders().includes(next)) this.saveFolder(next,"",cx);
-      if (!this.pickerError) this.moveNote(n,next,cx);
+      const paths = this.folders();
+      const next = paths.find(p => folderKey(p) === folderKey(text));
+      if (next) return this.moveNote(n,next,cx);
+      if (!cleanPath(text)) return;
+      const created = this.saveFolder(text,"",cx);
+      if (created) this.moveNote(n,created,cx);
     } else this.saveFolder(text,this.pickMode === "manage" ? path : "",cx);
   }
 
   pickerContent(t,id,n,path) {
-    const box = v_flex().id("picker-"+id).w(244).max_h(340).overflow_y_scrollbar().p(7).gap(3)
+    const box = v_flex().id("picker-"+id).role("dialog").accessibility_label("Note organization")
+      .track_focus(this.popupFocus).w(244).max_h(340).overflow_y_scrollbar().p(7).gap(3)
       .rounded(9).shadow_lg().border_1().border_color(t.border).bg(t.popover).text_color(t.foreground);
     const mode = this.pickMode;
     const input = this.pickInput;
@@ -496,7 +545,7 @@ export default class Notes extends View {
     if (mode === "row") {
       item("pin",n.pinned ? "Unpin" : "Pin",cx => { this.edit(n,{pinned:!n.pinned},cx); this.menuOpen=false; },n.pinned ? "pin-off" : "pin");
       for (const [key,label,symbol] of [["move","Move to folder","folder"],["tags","Edit tags","layers"]])
-        item(key,label,() => this.startPick(key,n,path),symbol);
+        item(key,label,cx => this.startPick(key,n,path,cx),symbol);
       item("trash","Move to Trash",cx => { this.menuOpen=false; this.trash(n,cx); },"trash");
       return box;
     }
@@ -523,7 +572,7 @@ export default class Notes extends View {
             this.menuOpen=false;
           });
         }
-        if (!this.notes.some(note => under(cleanPath(note.folder),path)) && !paths.some(p => parentOf(p) === path))
+        if (!this.notes.some(note => under(folderKey(note.folder),folderKey(path))) && !paths.some(p => parentOf(p) === path))
           item("remove","Remove empty folder",() => { this.folderOrder=paths.filter(p => p!==path); store("folders",this.folderOrder); this.menuOpen=false; },"trash");
       }
       return box;
@@ -537,7 +586,7 @@ export default class Notes extends View {
     for (const [i,value] of values.entries()) {
       if (!value.toLowerCase().includes(query.toLowerCase())) continue;
       const current = tagsOf(n);
-      const selected = tags ? current.includes(value) : cleanPath(n.folder) === value;
+      const selected = tags ? current.includes(value) : folderKey(n.folder) === folderKey(value);
       item("value"+i,tags ? "#"+value : value.split("/").join(" › "),cx => {
         if (!tags) return this.moveNote(n,value,cx);
         this.edit(n,{tags:(selected ? current.filter(tag => tag !== value) : [...current,value]).join(", ")},cx);
@@ -572,10 +621,12 @@ export default class Notes extends View {
       const row = h_flex().id("row-"+key).flex_none().gap(5).p(6).pl(6+Math.min(72,depth*14)).rounded(6).items_center()
         .when(n === this.note, el => el.bg(t.hover)).hover(s => s.bg(t.hover))
         .on_mouse_up("left", (_,cx) => {
-          if (!this.drag || this.drag === key || query || !matches.some(item => item.id === this.drag && item.pinned === n.pinned && item.folder === n.folder)) return;
-          const ids = matches.filter(item => item.pinned === n.pinned && item.folder === n.folder).map(item => item.id);
+          if (!this.drag || this.drag === key || query) return;
+          const ids = matches.filter(item => item.pinned === n.pinned && folderKey(item.folder) === folderKey(n.folder)).map(item => item.id);
+          const from = ids.indexOf(this.drag);
+          if (from < 0) return;
           const target = ids.indexOf(key);
-          ids.splice(ids.indexOf(this.drag),1);
+          ids.splice(from,1);
           ids.splice(target,0,this.drag);
           const moving = new Set(ids);
           this.order = this.order.map(id => moving.has(id) ? ids.shift() : id);
@@ -652,6 +703,7 @@ export default class Notes extends View {
 
   settingsButton(t) {
     return Popover.new("notes-preferences").anchor("top_right").open(Boolean(this.settingsOpen))
+      .when(Boolean(this.settingsOpen),el => el.track_focus(this.popupFocus))
       .on_open_change((open,cx) => {
         this.showSettings(open);
         cx.notify();
@@ -660,7 +712,7 @@ export default class Notes extends View {
         .on_key_down((e,cx) => { if (["enter","space"].includes(e.key)) { this.showSettings(true); cx.stop_propagation(); cx.notify(); } }).size(26).items_center().justify_center().rounded(6)
         .accessibility_label("Notes settings").tooltip("Notes settings · All spaces").cursor_pointer()
         .text_color(this.settingsOpen ? t.accent : t.muted).hover(s => s.bg(t.hover)).child(icon("settings")))
-      .content(this.writingSettings(t));
+      .content(this.settingsOpen ? this.writingSettings(t) : div());
   }
 
   writingSettings(t) {
@@ -675,7 +727,8 @@ export default class Notes extends View {
         },null,w[key] === value).accessibility_label(label+", "+name+(w[key] === value ? ", selected" : "")))));
     const toggle = [["On",true],["Off",false]];
     const cloud = ["codex","claude"].includes(w.provider);
-    return v_flex().id("writing-settings").w(256).max_h(395).overflow_y_scrollbar().gap(10)
+    return v_flex().id("writing-settings").role("dialog").accessibility_label("Notes settings")
+      .track_focus(this.popupFocus).w(256).max_h(395).overflow_y_scrollbar().gap(10)
       .p(12).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.foreground)
       .child(h_flex().items_center().gap(5)
         .child(div().flex_1().font_semibold().child("Notes settings"))
@@ -725,12 +778,21 @@ export default class Notes extends View {
     ];
     const symbols = [n.pinned ? "pin-off" : "pin","search","layers","clock","folder","file-text","square-pen","server","archive","trash"];
     return Popover.new("note-options").anchor("top_right").open(this.menuOpen === "note")
+      .when(this.menuOpen === "note",el => el.track_focus(this.popupFocus))
       .on_open_change((open,cx) => { if (open || this.menuOpen === "note") this.menuOpen = open ? "note" : false; this.settingsOpen = false; this.editor?.dismiss(); cx.notify(); })
       .trigger(h_flex().id("options").role("button").tab_stop(true).focus(s => s.bg(t.selected))
-        .on_key_down((e,cx) => { if (["enter","space"].includes(e.key)) { this.menuOpen = "note"; cx.stop_propagation(); cx.notify(); } }).h(26).w(26).items_center().justify_center().rounded(6)
+        .on_key_down((e,cx) => {
+          if (!["enter","space"].includes(e.key)) return;
+          this.menuOpen = "note";
+          this.settingsOpen = false;
+          this.editor?.dismiss();
+          cx.stop_propagation();
+          cx.notify();
+        }).h(26).w(26).items_center().justify_center().rounded(6)
         .accessibility_label("Note options").tooltip("Note options").cursor_pointer()
         .text_color(t.muted).hover(s => s.bg(t.hover)).child("•••"))
-      .content(v_flex().id("note-menu").w(228).max_h(398).overflow_y_scrollbar().gap(3)
+      .content(this.menuOpen !== "note" ? div() : v_flex().id("note-menu").role("dialog").accessibility_label("Note options")
+      .track_focus(this.popupFocus).w(228).max_h(398).overflow_y_scrollbar().gap(3)
       .p(7).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.foreground)
       .children(items.map(([label,fn],i) => this.menuItem(t,"action-"+i,label,cx => {
         this.menuOpen = false;
@@ -785,8 +847,9 @@ export default class Notes extends View {
 
   render() {
     const t = theme();
-    const root = v_flex().size_full().px(12).py(9).gap(10).text_size(13).bg(t.background).text_color(t.foreground);
+    const root = v_flex().size_full().min_w(0).px(10).py(8).gap(8).text_size(13).bg(t.background).text_color(t.foreground);
     if (checking()) return root;
+    root.track_focus(this.focusHandle);
     if (!this.ready) {
       root.child(h_flex().items_center().child(div().flex_1().child("All notes")).child(this.settingsButton(t))
         .child(button("collapse","Collapse notes",() => run("layout.hide",{id:"notes"}),"chevron-right")));

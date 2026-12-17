@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import test from "node:test";
+import { SourceTextModule, SyntheticModule } from "node:vm";
+
+function element(kind, id) {
+  const node = { kind, nodes: [], props: { id } };
+  return new Proxy(node, {
+    get(target, key, receiver) {
+      if (key in target) return target[key];
+      return (...args) => {
+        if (key === "child") target.nodes.push(args[0]);
+        else if (key === "children") target.nodes.push(...args[0]);
+        else if (key === "content" || key === "trigger") target.nodes.push(args[0]);
+        else if (key === "when") { if (args[0]) args[1](receiver); }
+        else target.props[key] = args.length === 1 ? args[0] : args;
+        return receiver;
+      };
+    },
+  });
+}
+
+function input({ value }) {
+  let text = value, range = { start:0, end:0 };
+  const listeners = {};
+  return {
+    value: () => text,
+    set_value(next) { text = next; range = { start:0, end:0 }; },
+    selected_range: () => range,
+    set_selected_range(next) { range = next; },
+    on(event, handler) { listeners[event] = handler; },
+    focus() { this.focused = true; listeners.focus?.(); },
+    type(next, cx, cursor = next.length) {
+      text = next;
+      range = { start:cursor, end:cursor };
+      listeners.change({},cx);
+    },
+    set_auto_grow() {},
+    release() {},
+  };
+}
+
+const component = kind => ({ new: id => element(kind,id) });
+const theme = () => new Proxy({}, { get: (_,key) => key });
+const calls = [];
+const stagedPath = "/test/private/stage/payload";
+let writeFailure;
+const host = {
+  async exec(command,args,opts) {
+    calls.push({ command,args,opts });
+    const value = {
+      list: [], stage: { path:stagedPath }, save: { path:"synthetic.md", revision:"2" },
+      suggest:" continued", complete:" hosted", discard:{},
+    }[args[0] === "--desktop" ? args[1] : args[0]];
+    return { code:0, stdout:JSON.stringify(value), stderr:"" };
+  },
+  async readTextFile() { throw Error("Unexpected chunk"); },
+  async writeTextFile(path,text,expected) {
+    calls.push({ path,text,expected });
+    if (writeFailure) throw writeFailure;
+    return null;
+  },
+  home: () => "/test",
+  theme, run() {}, checking: () => false, nextCommand() {},
+  focused: () => null, spaces: () => [], terminals: () => [], terminalRows() {}, layout() {},
+};
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+
+function synthetic(bindings) {
+  return new SyntheticModule(Object.keys(bindings), function () {
+    for (const [name,value] of Object.entries(bindings)) this.setExport(name,value);
+  });
+}
+const modules = {
+  "gpui-kit": synthetic({ View:class {}, div:() => element("div"), image:component("image").new, svg:component("svg").new }),
+  "gpui-base": synthetic({
+    h_flex:() => element("row"), v_flex:() => element("column"),
+    Button:component("Button"), Checkbox:component("Checkbox"), Input:component("Input"),
+    Textarea:component("Textarea"), Popover:component("Popover"), Popup:component("Popup"),
+    TextView:{ markdown:component("Markdown").new },
+    TextareaState:{ new:input }, InputState:{ new:input },
+    ScrollHandle:{ new:() => ({ scroll_to_item() {}, release() {} }) },
+  }),
+  herdr:synthetic(host),
+};
+const source = async file => new SourceTextModule(await readFile(new URL("../mods/notes/"+file,import.meta.url),"utf8"));
+modules["./editor.js"] = await source("editor.js");
+const main = await source("main.js");
+await main.link(specifier => modules[specifier]);
+await main.evaluate();
+const Editor = modules["./editor.js"].namespace.default;
+const Notes = main.namespace.default;
+const cx = {
+  notify() {}, stop_propagation() { this.stopped = true; },
+  timer:{ after() {} },
+};
+function find(node, predicate) {
+  if (!node?.props) return undefined;
+  return predicate(node) ? node : node.nodes.map(child => find(child,predicate)).find(Boolean);
+}
+function key(name) { return { key:name, keystroke:name }; }
+
+test("renders editor controls and moves the caret between blocks at their edges", () => {
+  const editor = new Editor("Intro\n- first\n# Next",{change() {}});
+  const original = editor.render(theme());
+  assert.equal(original.props.flex_1.length,0);
+  find(original,node => node.props.accessibility_label === "Edit - first").props.on_key_down(key("enter"),cx);
+  assert.deepEqual(editor.input.selected_range(),{start:5,end:5});
+  const field = find(editor.render(theme()),node => typeof node.props.on_key_down === "function" &&
+    find(node,child => child.kind === "Textarea"));
+  field.props.on_key_down(key("right"),cx);
+  assert.equal(editor.active.text,"# Next");
+  assert.deepEqual(editor.input.selected_range(),{start:0,end:0});
+  editor.key(key("left"),cx);
+  assert.equal(editor.active.text,"- first");
+  editor.input.set_selected_range({start:1,end:4});
+  editor.key(key("tab"),cx);
+  assert.equal(editor.active.text,"  - first");
+  assert.deepEqual(editor.input.selected_range(),{start:1,end:4});
+  editor.key(key("cmd-z"),cx);
+  assert.equal(editor.active.text,"- first");
+  assert.deepEqual(editor.input.selected_range(),{start:1,end:4});
+});
+
+test("slash menu exposes the highlighted choice and Escape preserves a literal slash", () => {
+  const editor = new Editor("",{change() {}});
+  editor.focus();
+  editor.input.type("/",cx);
+  editor.key(key("down"),cx);
+  const rendered = editor.render(theme());
+  const list = find(rendered,node => node.props.role === "list_box");
+  const option = find(list,node => "aria_active_descendant" in node.props);
+  assert.equal(option.props.accessibility_label,"To-do list");
+  editor.key(key("enter"),cx);
+  assert.equal(editor.body,"- [ ] ");
+  const literal = new Editor("",{change() {}});
+  literal.input.type("/",cx);
+  literal.key(key("escape"),cx);
+  literal.input.type("/\n",cx);
+  assert.equal(literal.body,"/\n");
+});
+
+function notesView() {
+  const notes = new Notes();
+  Object.assign(notes,{
+    notes:[], tabs:[], order:[], folderOrder:[], collapsed:[], drafts:{}, editors:new Map(),
+    saveErrors:new Map(), queue:Promise.resolve(), filter:"Notes", writing:{},
+    tabScroll:{ scroll_to_item() {} }, listScroll:{ scroll_to_item() {} },
+  });
+  return notes;
+}
+
+test("legacy casing groups folders once and moves use the canonical parent", () => {
+  const notes = notesView();
+  const a = {id:"a", folder:" projects /Work", title:"A", tags:"", body:""};
+  const b = {id:"b", folder:"Projects/work", title:"B", tags:"", body:""};
+  notes.notes = [a,b];
+  notes.folderOrder = ["Projects","projects/Work","PROJECTS/work"];
+  assert.deepEqual(notes.folders(),["Projects","Projects/Work"]);
+  const rendered = notes.folderRow(theme(),"Projects/Work",1);
+  assert.ok(find(rendered,node => node.props.accessibility_label === "Collapse Work"));
+  assert.deepEqual(notes.rows(notes.notes,"").filter(row => row.note).map(row => row.note.id),["a","b"]);
+  notes.menuOpen = "folder-create";
+  notes.saveFolder("PROJECTS/WORK","",cx);
+  assert.match(notes.pickerError,/unused path/);
+  notes.pickerError = "";
+  notes.pickMode = "move";
+  notes.pickInput = { value:() => "projects/Planning" };
+  notes.applyPick(a,"",cx);
+  assert.equal(a.folder,"Projects/Planning");
+  notes.saveFolder("Projects/Delivery","Projects/Work",cx);
+  assert.equal(b.folder,"Projects/Delivery");
+});
+
+test("picker takes focus after opening and does not steal it after dismissal", () => {
+  const notes = notesView();
+  const deferred = [];
+  const context = {...cx,timer:{ after:(_,callback) => deferred.push(callback) }};
+  let trigger = find(notes.picker(theme(),"create","create"),node => node.props.role === "button");
+  trigger.props.on_key_down(key("enter"),context);
+  deferred.shift()();
+  assert.equal(notes.pickInput.focused,true);
+  trigger.props.on_key_down(key("enter"),context);
+  notes.menuOpen = false;
+  deferred.shift()();
+  assert.equal(notes.pickInput.focused,undefined);
+});
+
+test("save and suggestions stage payloads outside argv and discard failed writes", async () => {
+  calls.length = 0;
+  const notes = notesView();
+  const note = {id:"test", body:"private ".repeat(20000), title:"Note"};
+  notes.open(note);
+  await notes.save(note);
+  assert.deepEqual(calls.map(call => call.args),[["stage"],undefined,["--desktop","save","--file",stagedPath]]);
+  assert.equal(calls[1].expected,null);
+  assert.equal(JSON.parse(calls[1].text).body,note.body);
+  calls.length = 0;
+  assert.equal(await notes.editor.callbacks.suggest({provider:"auto", prefix:"private"})," continued");
+  assert.deepEqual(calls[2].args,["--desktop","suggest","--file",stagedPath]);
+  calls.length = 0;
+  assert.equal(await notes.editor.callbacks.suggest({provider:"codex", prefix:"private"})," hosted");
+  assert.deepEqual(calls[2].args,["--desktop","complete","--file",stagedPath]);
+  calls.length = 0;
+  writeFailure = Error("Cannot write stage");
+  try {
+    await assert.rejects(notes.editor.callbacks.suggest({provider:"codex", prefix:"private"}),/Cannot write stage/);
+    assert.deepEqual(calls[2].args,["discard",stagedPath]);
+  } finally {
+    writeFailure = undefined;
+  }
+});
+
+test("move and reload a large note through the real helper without a duplicate", async t => {
+  const { execFileSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(),"kit notes "));
+  const body = "private🍎".repeat(460000);
+  const bindings = {
+    async exec(command,args) {
+      assert.equal(command,"/test/.local/bin/herdr-notes");
+      assert.ok(!args.some(a => a.includes("private🍎")));
+      const stdout = execFileSync("bin/herdr-notes",args,{
+        env:{...process.env,HOME:dir},encoding:"utf8",maxBuffer:8*1024*1024,
+      });
+      return {code:0,stdout};
+    },
+    async writeTextFile(path,text,expected) {
+      assert.equal(expected,null);
+      await writeFile(path,text,{flag:"wx"});
+    },
+    async readTextFile(path) {
+      const part = await readFile(path,"utf8");
+      assert.ok(Buffer.byteLength(part)<1024*1024);
+      return part;
+    },
+  };
+  t.after(async () => {
+    for (const key of Object.keys(bindings)) modules.herdr.setExport(key,host[key]);
+    await rm(dir,{recursive:true,force:true});
+  });
+  for (const [key,fn] of Object.entries(bindings)) modules.herdr.setExport(key,fn);
+  const notes = notesView();
+  const note = {id:"large",title:"Project",body,folder:"",tags:"",pinned:false,archived:false,trashed:0,revision:null};
+  notes.notes.push(note);
+  await notes.save(note);
+  notes.moveNote(note,"Group",cx);
+  await notes.save(note);
+  const view = notesView();
+  let loaded;
+  view.load({...cx,spawn:fn => { loaded = fn(cx); }});
+  await loaded;
+  assert.equal(view.error,"");
+  assert.deepEqual(view.notes.map(n => [n.id,n.folder]),[["large","Group"]]);
+  assert.ok(view.notes[0].body === body);
+  assert.deepEqual(await readdir(join(dir,".local/share/herdr-notes/requests")),[]);
+});
+
+test("one Return adds one line and list continuation keeps the marker", () => {
+  const prose = new Editor("Intro",{change() {}});
+  prose.input.type("Intro\n",cx);
+  assert.equal(prose.body,"Intro\n");
+  assert.equal(prose.blocks.length,1);
+  prose.input.type("Intro",cx);
+  assert.equal(prose.body,"Intro");
+  for (const [prefix,next] of [["1. ","2. "],["* ","* "],["- [x] ","- [ ] "]]) {
+    const editor = new Editor(prefix+"Item",{change() {}});
+    editor.input.type("Item\n",cx);
+    assert.equal(editor.body,prefix+"Item\n"+next);
+    editor.input.type("\n",cx);
+    assert.equal(editor.body,prefix+"Item\n");
+  }
+});

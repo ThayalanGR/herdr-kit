@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,9 @@ os.environ["PATH"] = f"{HOME}/.local/bin:{HOME}/.volta/bin:/opt/homebrew/bin:/us
 STORE = HOME / ".local/share/herdr-notes"
 NOTES = STORE / "notes"
 HISTORY = STORE / "history"
+REQUESTS = STORE / "requests"
+REQUEST_AGE = 60 * 60
+REQUEST_NAME = re.compile(r"request-[a-z0-9_]+")
 TRASH_AGE = 30 * 24 * 60 * 60 * 1000
 HISTORY_LIMIT = 20
 PREFIX = "<!-- herdr-notes "
@@ -269,26 +273,123 @@ def complete(payload):
     return text if len(text) <= 100 and "\n" not in text else ""
 
 
-def main():
-    if len(sys.argv) not in (2, 3) or sys.argv[1] not in (
-        "list", "save", "history", "snapshot", "export", "purge", "image", "duplicate", "complete",
-    ):
-        raise NotesError("usage: herdr-notes ACTION [JSON_payload]")
+def suggest(payload):
+    result = subprocess.run(
+        [HOME / ".local/bin/herdr-notes-suggest", "--stdin"],
+        input=json.dumps(payload), text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, timeout=9, check=True,
+    )
+    return result.stdout.strip()
+
+
+def private_directory(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise NotesError("unsafe request directory")
+    return info
+
+
+def stage_request():
+    REQUESTS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_directory(REQUESTS)
+    cutoff = time.time() - REQUEST_AGE
+    for directory in REQUESTS.glob("request-*"):
+        if not REQUEST_NAME.fullmatch(directory.name):
+            continue
+        try:
+            if private_directory(directory).st_mtime < cutoff:
+                shutil.rmtree(directory)
+        except (FileNotFoundError, NotesError):
+            continue
+    return {"path": str(Path(tempfile.mkdtemp(prefix="request-", dir=REQUESTS)) / "payload.json")}
+
+
+def request_path(raw):
+    path = Path(raw)
+    if (path.parent.parent != REQUESTS or path.name != "payload.json"
+            or not REQUEST_NAME.fullmatch(path.parent.name)):
+        raise NotesError("invalid request path")
+    private_directory(REQUESTS)
+    return path
+
+
+def discard_request(path):
     try:
-        payload = json.loads(sys.argv[2]) if len(sys.argv) == 3 else {}
+        private_directory(path.parent)
+        shutil.rmtree(path.parent)
+    except FileNotFoundError:
+        pass
+
+
+def read_request(path):
+    private_directory(path.parent)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise NotesError("invalid request file")
+            path.unlink()
+            return json.load(source)
+    finally:
+        discard_request(path)
+
+
+def main():
+    os.umask(0o077)
+    args = sys.argv[1:]
+    desktop = args[:1] == ["--desktop"]
+    if desktop:
+        args = args[1:]
+    if args == ["stage"]:
+        print(json.dumps(stage_request()))
+        return
+    if len(args) == 2 and args[0] == "discard":
+        discard_request(request_path(args[1]))
+        return
+    if not 1 <= len(args) <= 3 or args[0] not in (
+        "list", "save", "history", "snapshot", "export", "purge", "image", "duplicate", "complete", "suggest",
+    ):
+        raise NotesError("usage: herdr-notes ACTION [JSON_payload | --file PATH]")
+    action = args[0]
+    try:
+        if len(args) == 3 and args[1] == "--file":
+            payload = read_request(request_path(args[2]))
+        elif len(args) == 2:
+            payload = json.loads(args[1])
+        elif len(args) == 1:
+            payload = {}
+        else:
+            raise NotesError("invalid payload arguments")
     except ValueError:
         raise NotesError("invalid JSON payload") from None
     if not isinstance(payload, dict):
         raise NotesError("payload must be a JSON object")
-    os.umask(0o077)
-    if sys.argv[1] == "complete":
+    if action == "complete":
         print(json.dumps(complete(payload)))
+        return
+    if action == "suggest":
+        print(json.dumps(suggest(payload)))
         return
     NOTES.mkdir(parents=True, exist_ok=True)
     with (STORE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        result = run(sys.argv[1], payload)
-    print(json.dumps(result, separators=(",", ":")))
+        result = run(action, payload)
+    if desktop and action == "save":
+        result = {key: result[key] for key in ("revision", "path")}
+    text = json.dumps(result, separators=(",", ":"))
+    # Host exec has an 8 MiB cap. Keep ASCII JSON chunks below the 1 MiB text reader cap.
+    if not desktop or len(text) < 7 * 1024 * 1024:
+        print(text)
+        return
+    path = Path(stage_request()["path"])
+    size = 900 * 1024
+    try:
+        for index, offset in enumerate(range(0, len(text), size)):
+            (path.parent / str(index)).write_text(text[offset:offset + size], encoding="ascii")
+        print(json.dumps({"chunks": index + 1, "path": str(path)}))
+    except Exception:
+        discard_request(path)
+        raise
 
 
 if __name__ == "__main__":
