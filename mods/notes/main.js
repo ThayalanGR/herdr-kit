@@ -885,6 +885,8 @@ export default class Notes extends View {
     const dest = focused()?.terminal;
     root.on_key_down((e,cx) => {
       if (e.keystroke === "tab" || e.keystroke === "shift-tab") {
+        if (!this.page && !this.menuOpen && !this.settingsOpen && this.editor?.inputFocused &&
+            this.editor.key(e,cx)) return;
         if (e.keystroke === "tab") window.focus_next();
         else window.focus_prev();
         cx.stop_propagation();

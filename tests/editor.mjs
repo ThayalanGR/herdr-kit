@@ -272,3 +272,53 @@ test("one Return adds one line and list continuation keeps the marker", () => {
     assert.equal(editor.body,prefix+"Item\n");
   }
 });
+
+test("Notes routes Tab to a visible completion before moving focus", t => {
+  const moves = [];
+  const previous = globalThis.window;
+  globalThis.window = {focus_next:() => moves.push("next"), focus_prev:() => moves.push("prev")};
+  t.after(() => {globalThis.window = previous;});
+  const notes = notesView();
+  notes.ready = true;
+  notes.open({id:"completion",title:"Test",body:"Run the",folder:"",tags:""});
+  const editor = notes.editor;
+  const input = editor.input;
+  let tokens = [];
+  const set = input.set_value.bind(input);
+  input.tokens = () => tokens;
+  input.set_value = value => {
+    tokens = value.tokens ?? [];
+    set(value.text ?? value);
+  };
+  notes.content = () => editor.render(theme());
+  editor.focus();
+  editor.showHint(" tests", editor.callbacks.context());
+  const dispatch = chord => {
+    const tree = notes.render();
+    const field = find(tree,node => node !== tree && typeof node.props.on_key_down === "function" &&
+      find(node,child => child.kind === "Textarea"));
+    field.props.on_key_down(key(chord),cx);
+    tree.props.on_key_down(key(chord),cx);
+  };
+  dispatch("tab");
+  assert.deepEqual(moves,[]);
+  assert.equal(editor.body,"Run the tests");
+  assert.equal(input.value(),"Run the tests");
+  assert.deepEqual(input.selected_range(),{start:13,end:13});
+  assert.deepEqual(tokens,[]);
+  dispatch("tab");
+  dispatch("shift-tab");
+  assert.deepEqual(moves,["next","prev"]);
+  editor.replaceBlock(["- Run"],0,5,cx);
+  editor.showHint(" tests",editor.callbacks.context());
+  dispatch("tab");
+  assert.equal(editor.body,"- Run tests");
+  dispatch("tab");
+  assert.equal(editor.body,"  - Run tests");
+  dispatch("shift-tab");
+  assert.equal(editor.body,"- Run tests");
+  assert.deepEqual(moves,["next","prev"]);
+  editor.inputFocused = false;
+  dispatch("tab");
+  assert.deepEqual(moves,["next","prev","next"]);
+});

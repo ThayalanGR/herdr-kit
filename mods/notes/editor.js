@@ -404,7 +404,7 @@ export default class Editor {
       if (chord === "tab" && this.atEnd() && this.callbacks.context()?.key === this.hintKey) this.insert(text,cx);
       cx.stop_propagation();
       cx.notify();
-      return;
+      return true;
     }
     if (["left","right","up","down","home","end","escape"].includes(chord)) { this.dismiss(); cx.notify(); }
     const choices = this.choices();
@@ -464,6 +464,7 @@ export default class Editor {
       return;
     }
     cx.stop_propagation();
+    return true;
   }
 
   importImage(source, cx, anchor = this.active) {
@@ -578,7 +579,10 @@ export default class Editor {
             }).cursor_pointer().on_click((_event, cx) => this.activate(block, block.text.length, cx))
             .child(this.readBlock(block, t));
         }
-        const field = row.on_key_down((event, cx) => { if (this.inputFocused) this.key(event, cx); })
+        // The pane owns Tab so completion, list indentation and focus traversal run only once.
+        const field = row.on_key_down((event, cx) => {
+          if (this.inputFocused && !["tab","shift-tab"].includes(event.keystroke)) this.key(event, cx);
+        })
           .relative()
           .when(!this.body, el => el.child(div().absolute().left(1).top(1).text_color(t.dim).child("Start writing or type / for blocks")))
           .child(h_flex().w_full().min_w(0).items_start().gap(6)

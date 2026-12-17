@@ -23,7 +23,7 @@ For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit
 
 ## First session
 
-1. Press ⌘⌥N and type a goal. Type `/` on a fresh line and choose **To-do list**. Use Tab to indent a list item and Shift-Tab to move it back.
+1. Press ⌘⌥N and type a goal. Type `/` on a fresh line and choose **To-do list**. Press Tab to accept an inline suggestion or Escape to dismiss it. With no suggestion, Tab indents a list item and Shift-Tab moves it back.
 2. Use the folder breadcrumb to file the note. **All notes** searches titles, tags and folders. Closing a tab keeps the note.
 3. Use **Copy link** to share the local file path with an agent on this Mac. For a fixed version, use **Copy snapshot link** from the note menu.
 4. Click a usage meter for reset details. If the window is narrow, look for the provider icons. Keep Awake lives beside the stacked layers button.
