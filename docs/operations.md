@@ -9,6 +9,19 @@
 - The two launchd labels are local.herdr-kit.update and local.herdr-kit.bridge. Check their logs under ~/.local/share/herdr-kit. The bridge listens on ~/.config/herdr/sessions/hc/herdr.sock. Source ~/.local/share/herdr-kit/current/bridge/zshrc-snippet.sh in shells that need it. Keep bridge disabled if another daemon owns the socket.
 - Use hc-visible inside a Herdr terminal. Use hc-sweep to inspect owned helpers and collect only verified, completed children. See [Hybrid](../skills/hybrid/SKILL.md). Approval prompts remain enabled according to the user's existing CLI policy.
 
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Terminal cannot find the Kit | Run `~/.local/bin/herdr-kit doctor`. Include `~/.local/bin` on your PATH. |
+| Tabs or toasts change after a Herdr upgrade | Run `herdr-kit doctor` and `herdr-kit plan`. If the stock layout is incompatible, switch to the stock layout and keep the report. |
+| A note fails to save | Keep the tab open. Copy unsaved text to a private location before reloading. Check free space and ownership of `~/.local/share/herdr-notes`. |
+| A helper remains open | Inspect its tab and `hc-sweep` output. Check for a prompt, pin, active tab or child worker before collecting it. |
+
+Doctor reloads copies of managed mods in the Herdr checker. With scheduled updates enabled, changes to the desktop version or relevant stock assets trigger the check before the next update attempt. Warnings go to `~/.local/share/herdr-kit/local.herdr-kit.update.log`. A check failure still allows Kit to look for a compatible release.
+
+Notes passes editor requests through private temporary directories. A later request removes abandoned transfers older than one hour. Legacy CLI arguments are visible in process listings. Avoid putting sensitive text in commands. Local notes and recovery drafts remain on disk.
+
 ## Signed updates
 
 The first install trusts the downloaded package. Compare the release signing key fingerprint through a separate trusted channel before enabling automatic updates. A SHA-256 file detects corruption. Never put a private signing key in the project.

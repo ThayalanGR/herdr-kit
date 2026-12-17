@@ -9,11 +9,17 @@ bash tests/upgrade-macos.sh
 git diff --check
 ```
 
-The [upgrade smoke test](../tests/README.md) uses the local v0.2.0 tag and the candidate commit at HEAD. Commit the candidate on a feature branch first. It uses a temporary signing key and local mirror.
+The [upgrade smoke test](../tests/README.md) uses the local v0.2.1 tag and the candidate commit at HEAD. Commit the candidate on a feature branch first. It uses a temporary signing key and local mirror.
 
-Pass a stock config directory as the first argument if it lives outside `~/.config/herdr-app` and `HERDR_APP_HOME`. The smoke script copies the stock main layout and three sheet-tabs assets into a temporary home. It uses the real Herdr mod loader without opening a window. Optional integrations and scheduled jobs are disabled. The temporary home is removed on exit.
+Pass a stock config directory as the first argument if it lives outside `~/.config/herdr-app` and `HERDR_APP_HOME`. The smoke script copies the stock main layout and three sheet-tabs assets into a temporary home. It uses the real Herdr mod loader without opening a window. Usage commands are stubbed so both meters load without account access. Scheduled jobs are disabled. The temporary home is removed on exit.
 
 Expect `macOS smoke test passed.` The check covers plan, install, idempotent reinstall, the Kit Settings manifest, panel apply, rollback and uninstall. It verifies that uninstall removes managed files and preserves the stock assets, unrelated preferences and a synthetic note.
+
+## Desktop and resource checks
+
+Run `python3 tests/profile-macos.py --seconds 300` with one Herdr window open. Repeat under the same workload with the stock layout and Herdr Kit. Compare desktop CPU as a percentage of one core and sampled resident memory. The numbers include the whole desktop and exclude helper processes. Run longer unplugged sessions for battery comparisons. A flat charge reading on AC tells you nothing about energy use.
+
+Use a disposable note. Test Return, list indentation, keyboard focus, VoiceOver and a folder move followed by reopening. At narrow and wide widths, check both provider cards and Keep Awake at normal and increased zoom. Leave sleep settings unchanged. The portable tests use simulated controls and the real Notes storage helper.
 
 ## Second Mac
 

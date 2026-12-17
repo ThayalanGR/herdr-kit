@@ -52,14 +52,14 @@ isolated() {
     GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file "$@"
 }
 
-echo "Preparing v0.2.0 and the signed candidate mirror"
-release=refs/tags/v0.2.0
-isolated git show-ref --verify --quiet "$release" || fail "Fetch the v0.2.0 release tag before running this check."
+echo "Preparing v0.2.1 and the signed candidate mirror"
+release=refs/tags/v0.2.1
+isolated git show-ref --verify --quiet "$release" || fail "Fetch the v0.2.1 release tag before running this check."
 isolated git archive "$release" | tar -xf - -C "$baseline"
-[[ $(cat "$baseline/VERSION") == 0.2.0 ]] || fail "Unexpected baseline version."
+[[ $(cat "$baseline/VERSION") == 0.2.1 ]] || fail "Unexpected baseline version."
 candidate_commit=$(isolated git rev-parse HEAD)
 candidate=$(isolated git show "$candidate_commit:VERSION")
-[[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$candidate" != 0.2.0 ]] || fail "Use a candidate commit newer than v0.2.0."
+[[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$candidate" != 0.2.1 ]] || fail "Use a candidate commit newer than v0.2.1."
 isolated git show "$candidate_commit:herdr-kit" > "$scratch/candidate-kit"
 isolated git init --bare -q "$mirror"
 isolated git -C "$mirror" fetch -q --depth=1 --no-tags "$checkout" "$candidate_commit"
@@ -71,7 +71,7 @@ isolated git -C "$mirror" update-ref "refs/tags/published-$tag" "refs/tags/$tag"
 origin=https://github.com/fixture/example.git
 isolated git config --global "url.$mirror.insteadOf" "$origin"
 
-echo "Installing v0.2.0"
+echo "Installing v0.2.1"
 isolated "$python" "$baseline/herdr-kit" install
 isolated "$kit" trust --repository "$origin" --public-key "$scratch/fixture.pub"
 cmp "$baseline/herdr-kit" "$data/current/herdr-kit"
@@ -100,9 +100,9 @@ cp "$app/keys.json" "$scratch/updated-keys.json"
 cp "$app/settings.json" "$scratch/updated-settings.json"
 isolated "$kit" panel check > "$scratch/current.json"
 
-echo "Rolling back to v0.2.0"
+echo "Rolling back to v0.2.1"
 isolated "$kit" panel rollback > "$scratch/rolled-back.json"
-[[ $(cat "$data/current/VERSION") == 0.2.0 && -f "$data/paused" ]] || fail "Rollback did not restore v0.2.0 and pause updates."
+[[ $(cat "$data/current/VERSION") == 0.2.1 && -f "$data/paused" ]] || fail "Rollback did not restore v0.2.1 and pause updates."
 cmp "$data/state.json" "$scratch/installed.json"
 cmp "$baseline/herdr-kit" "$data/current/herdr-kit"
 cmp "$config" "$scratch/config.json"
@@ -127,15 +127,15 @@ def read(name):
 baseline, available, updated, current, rolled_back, restored = (
     read(name) for name in ("baseline", "available", "updated", "current", "rolled-back", "restored")
 )
-if baseline["version"] != "0.2.0" or baseline["rollback"] or not baseline["trusted"]:
+if baseline["version"] != "0.2.1" or baseline["rollback"] or not baseline["trusted"]:
     sys.exit("Unexpected baseline panel status.")
-if available["available"] != candidate or available["version"] != "0.2.0":
+if available["available"] != candidate or available["version"] != "0.2.1":
     sys.exit(f"Panel check did not offer the signed candidate {candidate}.")
 if (updated["version"] != candidate or not updated["rollback"] or current["available"] is not None
         or current["version"] != candidate or current["config"]["toasts"]):
     sys.exit("Panel did not report the updated version and rollback status.")
 for status in (rolled_back, restored):
-    if status["version"] != "0.2.0" or not status["paused"] or status["config"] != baseline["config"]:
+    if status["version"] != "0.2.1" or not status["paused"] or status["config"] != baseline["config"]:
         sys.exit("Panel did not report the restored version, configuration and paused updates.")
 for phase, keys, settings in (
     ("Upgrade", scratch / "updated-keys.json", scratch / "updated-settings.json"),
@@ -148,4 +148,4 @@ for phase, keys, settings in (
 PY
 [[ ! -e "$scratch/tmp/launchctl-called" && ! -e "$test_home/Library/LaunchAgents" ]] ||
   fail "The smoke test attempted to manage LaunchAgents."
-echo "macOS upgrade smoke test passed (0.2.0 -> $candidate -> 0.2.0)."
+echo "macOS upgrade smoke test passed (0.2.1 -> $candidate -> 0.2.1)."

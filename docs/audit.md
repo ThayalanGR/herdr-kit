@@ -18,7 +18,7 @@ Scope covers the desktop layout, cloned views, widgets, local helpers, Claude ho
 ## Remaining work before a broad rollout
 
 1. Exercise two consecutive signed releases on a second Mac, including login, offline retries, rollback, active tabs, accessibility and an existing modified shortcut map. Verify the workflow and the daily launchd job with the real release key.
-2. Check the cloned sheet tabs and toast code after each upstream upgrade. Herdr's check command does not exercise mouse interaction, VoiceOver or every render branch.
-3. Prefer a future host input stream for note payloads. Current helper calls use command arguments, which limits large notes and can expose text to local process inspection. Keep sensitive material out of notes. The Claude usage endpoint and provider model lists can change.
+2. Doctor checks installed mods and flags changes in stock tabs and toast files. Review the affected controls after each upstream upgrade. Herdr's check command does not exercise mouse interaction, VoiceOver or every render branch.
+3. The editor uses private files for requests and large responses. Keep legacy CLI arguments free of note text. The Claude usage endpoint and provider model lists can change.
 4. Legacy clients still have incomplete pane focus, split ratio and agent view support. Do not make the adapter a default dependency. Keep orchestration optional and bound the number of active workers.
-5. Validate long-term resource use and narrow-window layouts on Intel and Apple Silicon. The current checks establish behavior on a single Mac and synthetic fixtures. They are not performance benchmarks.
+5. Validate long-term resource use and narrow-window layouts on Intel and Apple Silicon. Use the [desktop sampling procedure](validation.md) for comparable results.

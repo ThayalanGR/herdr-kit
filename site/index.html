@@ -108,6 +108,17 @@
             <p>In Herdr, open the layout switcher with <kbd>⌘⇧L</kbd> and select <strong>Herdr Kit</strong>.</p>
           </div>
         </details>
+        <details id="first-note">
+          <summary>First note <span>Capture a task and keep it with your project</span></summary>
+          <div class="doc-content">
+            <ol>
+              <li>Press <kbd>⌘⌥N</kbd> to create a note titled after the current space. Type <code>/</code> on an empty line and select <strong>To-do list</strong>.</li>
+              <li>Use the folder breadcrumb to move the note. Close its tab when you’re done. Find it again under <strong>All notes</strong> by title, folder or tag.</li>
+              <li>Choose <strong>Copy link</strong> to give a local agent the latest version. Use <strong>Copy snapshot link</strong> for a fixed copy. Both paths stay on this Mac.</li>
+            </ol>
+            <p><a href="#handoff">Start a handoff</a> · <a href="#configuration">Choose features</a></p>
+          </div>
+        </details>
         <details id="release">
           <summary>What’s new in 0.2.1 <span>Agent startup, plan usage and setup</span></summary>
           <div class="doc-content">
@@ -138,6 +149,8 @@
           <div class="doc-content">
             <dl class="definitions">
               <dt>The layout or widgets are missing</dt><dd>Choose Herdr Kit with <kbd>⌘⇧L</kbd>. Run <code>herdr-kit doctor</code> to check dependencies, services, permissions, and managed file drift.</dd>
+              <dt>A meter shows only its icon</dt><dd>Click the icon for the full breakdown. Widen the window to see more detail. Check Features in Kit Settings if a provider is missing.</dd>
+              <dt>A worker seems stuck</dt><dd>Check its tab for a startup prompt. Run <code>hc read</code> with the worker ID before starting another copy. Keep terminal output private.</dd>
               <dt>You already customized Herdr</dt><dd>From the extracted folder, run <code>./herdr-kit plan</code> to see proposed changes. Review <code>./herdr-kit plan --adopt</code> before adopting existing files. Back up personal notes separately.</dd>
               <dt>You need to update or roll back</dt><dd>Update checks and installs require a trusted release source. After a plain install, follow the <a href="#quickstart">Quickstart</a> steps for signed updates. Then use Kit Settings or run <code>herdr-kit check</code> and <code>herdr-kit update</code>. <code>herdr-kit rollback</code> restores one previous managed installation and pauses scheduled updates. Use <code>herdr-kit resume</code> to resume them.</dd>
               <dt>You want to remove the kit</dt><dd>Turn off lid-closed mode if enabled, switch back to the stock layout and run <code>herdr-kit uninstall</code>. Personal notes, configuration and update trust remain on disk.</dd>

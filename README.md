@@ -21,6 +21,13 @@ Select **Herdr Kit** in the layout switcher (⌘⇧L). The installer leaves the 
 
 For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit plan --adopt` before using `./herdr-kit install --adopt`. Adoption backs up and replaces existing files at the listed destinations. It cannot override conflicting shortcuts or edited managed files. A shared Claude and Codex skill can be updated once through its existing alias. Use a separate backup for personal notes.
 
+## First session
+
+1. Press ⌘⌥N and type a goal. Type `/` on a fresh line and choose **To-do list**. Use Tab to indent a list item and Shift-Tab to move it back.
+2. Use the folder breadcrumb to file the note. **All notes** searches titles, tags and folders. Closing a tab keeps the note.
+3. Use **Copy link** to share the local file path with an agent on this Mac. For a fixed version, use **Copy snapshot link** from the note menu.
+4. Click a usage meter for reset details. If the window is narrow, look for the provider icons. Keep Awake lives beside the stacked layers button.
+
 ## Settings
 
 Click the stacked layers icon at the bottom right of the Herdr Kit layout, or open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Review missing tools under Features, install what you need, then choose **Reload status** and apply your changes. The panel checks dependencies and existing files before saving. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
@@ -58,7 +65,7 @@ Auto options accept true or false. Set `models` to a map of template names to lo
 
 ## Maintenance
 
-- `herdr-kit doctor` checks desktop update permissions, staged updates, dependencies, services and managed file drift.
+- `herdr-kit doctor` checks desktop update permissions, staged updates, dependencies, services, managed file drift and whether installed mods load against the current desktop.
 - `herdr-kit check` verifies a newer published version. `herdr-kit update` installs it.
 - `herdr-kit rollback` restores the previous managed installation and pauses scheduled updates. Use `herdr-kit resume` when ready.
 - Switch back to the stock layout before `herdr-kit uninstall`. Notes, personal configuration and update trust remain on disk.
