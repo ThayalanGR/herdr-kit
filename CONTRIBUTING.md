@@ -6,7 +6,7 @@ Start with a small issue or a change to one workflow. Describe the task you were
 
 For shell and menu settings, terminal identity checks and cross-Mac handoffs, see the [Mac development guide](docs/development.md).
 
-Use a feature branch and edit the checkout. Run `bash tests/check.sh` for portable tests. On a Mac with Herdr installed, run `bash tests/smoke-macos.sh` to exercise installation and cleanup in an isolated home. See [macOS validation](docs/validation.md) for what the smoke test covers.
+Use a feature branch. Run `./herdr-kit dev start` once for [live reload](docs/development.md#live-reload). Keep VERSION at the published version until an explicit release request. Never install or tag each edit. Run `bash tests/check.sh` for portable tests. On a Mac with Herdr installed, run `bash tests/smoke-macos.sh` to exercise installation and cleanup in an isolated home. See [macOS validation](docs/validation.md) for what the smoke test covers.
 
 For native UI changes, use the existing Herdr controls. Check keyboard navigation, focus, a narrow panel and a missing optional dependency. Include a cropped preview with sample data. For installer changes, test both a clean install and an existing customization. Preserve unrelated files and include a rollback check.
 

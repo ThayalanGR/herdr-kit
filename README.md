@@ -76,7 +76,7 @@ Follow the [Mac development guide](docs/development.md) to verify agent access, 
 
 ## Contributing
 
-[Open an issue](https://github.com/ThayalanGR/herdr-kit/issues/new) with a reproducible example, or start with the [contributor guide](CONTRIBUTING.md). Use sample data in previews and remove private text from logs.
+[Open an issue](https://github.com/ThayalanGR/herdr-kit/issues/new) with a reproducible example, or start with the [contributor guide](CONTRIBUTING.md). For local edits, [enable live reload](docs/development.md#live-reload) once per checkout. Use sample data in previews and remove private text from logs.
 
 ## License
 

@@ -8,6 +8,19 @@ Either Mac can be the development machine. Share code and review notes through G
 2. Fetch with `git fetch origin --tags`. On a clean `main`, run `git merge --ff-only origin/main`. Stop on divergence. Continue the relevant feature branch or create one from current main. Preserve local changes.
 3. Use separate tabs for development, testing and the optional [website preview](../CONTRIBUTING.md#preview-the-site). Reuse existing tabs.
 
+## Live reload
+
+Start from an installed release on macOS. Save open notes first. Use a trusted checkout since local changes run with your account's permissions.
+
+```sh
+./herdr-kit dev start
+herdr-kit dev status
+```
+
+Edit enabled mods, their helpers or `layout.json` in the checkout. The macOS watcher runs at login and on changes. Herdr reloads changed files. Reopen an existing popup if it still shows the old view. Use `herdr-kit dev sync` to retry a missed save or see validation errors. Watcher errors go to `~/.local/share/herdr-kit/local.herdr-kit.dev.log`.
+
+Kit Settings stays read-only and scheduled updates defer while developing. Run `herdr-kit dev stop` to restore the installed files before switching checkouts, changing features or updating. Your checkout, notes and previous rollback remain in place. Restart from the checkout after changing the watcher itself. Test installer, bridge, template and service changes in isolation.
+
 ## Check the three launch paths
 
 | Entry point | Where to look | What to verify |
@@ -71,6 +84,6 @@ Check fresh included usage for both providers and all applicable session and wee
 
 ## Preview, test and ship
 
-Herdr reloads installed layout and mod files. Editing the checkout alone will not change the running window. For in-window experiments use a separate development layout and distinct mod names with synthetic data. A layout still shares terminals and may reference production helpers. Keep signed runtime files untouched.
+Use live reload for local testing. Keep VERSION unchanged until an explicit release request. Approval of a fix alone does not authorize a release.
 
 Run [macOS validation](validation.md) on the candidate revision. Record the commit, test results and outstanding manual checks for the next Mac. A push to main shares source. Only an explicitly approved [signed release](operations.md#maintainer-release-checklist) should reach update subscribers. Keep signing on the designated maintainer Mac and verify the matching publication marker. Opted-in installations check at login and daily.

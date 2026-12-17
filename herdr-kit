@@ -25,6 +25,7 @@ DATA = HOME / ".local/share/herdr-kit"
 CONFIG = HOME / ".config/herdr-kit/config.json"
 BIN = HOME / ".local/bin"
 STATE = DATA / "state.json"
+DEV = DATA / "dev.json"
 PREVIOUS = DATA / "previous.json"
 CURRENT = DATA / "current"
 NAME = "herdr-kit"
@@ -77,7 +78,7 @@ def options(user=None):
     return cfg
 
 
-def layout(cfg):
+def layout(cfg, source=ROOT):
     base = read(APP / "layouts/main.json")
     require(base, "Open Herdr once to initialize layouts/main.json")
     nodes = {}
@@ -95,7 +96,7 @@ def layout(cfg):
     for name in required:
         if name != "tabs":
             require(isinstance(nodes[name].get("children"), list), f"Invalid stock layout node: {name}")
-    parts = read(ROOT / "layout.json")
+    parts = read(source / "layout.json")
     base["title"] = "Herdr Kit"
     if cfg["toasts"]:
         base["toast"] = "toast-top"
@@ -172,7 +173,7 @@ def service(label, command, periodic=False):
     return plistlib.dumps(job)
 
 
-def build(cfg, stage, app):
+def build(cfg, stage, app, source=ROOT, dev=None):
     files = {}
     fields = {}
 
@@ -180,8 +181,12 @@ def build(cfg, stage, app):
         files[path] = (data, 0o700 if executable else 0o600)
 
     def helper(name):
-        data = (ROOT / "bin" / name).read_bytes()
+        data = (source / "bin" / name).read_bytes()
+        if dev is not None and data.startswith((b"#!/bin/sh", b"#!/bin/bash")):
+            run(data.splitlines()[0][2:].decode(), "-n", source / "bin" / name)
         if data.startswith(b"#!/usr/bin/env python3"):
+            if dev is not None:
+                compile(data, name, "exec")
             require(" " not in sys.executable, "Use a Python interpreter without spaces in its path")
             data = b"#!" + os.fsencode(sys.executable) + b"\n" + data.split(b"\n", 1)[1]
         put(BIN / name, data, True)
@@ -189,44 +194,53 @@ def build(cfg, stage, app):
     def mod(name, icons=()):
         target = stage / name
         target.mkdir()
-        for p in (ROOT / "mods" / name).iterdir():
+        for p in (source / "mods" / name).iterdir():
             if p.suffix in (".json", ".js", ".svg"):
                 shutil.copyfile(p, target / p.name)
         for icon in icons:
-            shutil.copyfile(ROOT / "mods/claude-limits" / icon, target / icon)
+            shutil.copyfile(source / "mods/claude-limits" / icon, target / icon)
         if name in ("claude-limits", "codex-limits", "keep-awake"):
-            shutil.copyfile(ROOT / "mods/usage-bar/popup.js", target / "popup.js")
+            shutil.copyfile(source / "mods/usage-bar/popup.js", target / "popup.js")
         if name == "usage-bar":
             for provider in ("claude-limits", "codex-limits"):
-                shutil.copyfile(ROOT / "mods" / provider / "main.js", target / (provider + ".js"))
+                shutil.copyfile(source / "mods" / provider / "main.js", target / (provider + ".js"))
         if name == "sheet-tabs-notes":
             for asset in ["sidebar.js", "foot-left.svg", "foot-right.svg"]:
                 shutil.copyfile(APP / "mods/sheet-tabs" / asset, target / asset)
         if name == "notes" and not cfg["apple_suggestions"]:
             main = target / "main.js"
             main.write_text(main.read_text().replace("const APPLE_SUGGESTIONS = true;", "const APPLE_SUGGESTIONS = false;"))
-        run(app, "check", target)
+        folder = APP / "mods" / name
+        require((target / "main.js").is_file() and (target / "mod.json").is_file(), f"Incomplete mod: {name}")
+        staged = {p.name: pack(p.read_bytes(), 0o600) for p in target.iterdir()
+                  if p.suffix in (".js", ".svg") or p.name == "mod.json"}
+        if dev is None or staged != {Path(k).name: v["value"] for k, v in dev.items() if Path(k).parent == folder}:
+            run(app, "check", target)
         for p in target.iterdir():
             if p.suffix in (".js", ".svg") or p.name == "mod.json":
                 put(APP / "mods" / name / p.name, p.read_bytes())
 
-    runtime = [ROOT / name for name in ("herdr-kit", "VERSION", "layout.json", "defaults.json", "preferences.json")]
-    for folder in ["mods", "templates", "skills", "bin", "bridge"]:
-        runtime.extend((ROOT / folder).rglob("*"))
-    for p in runtime:
-        rel = p.relative_to(ROOT)
-        if p.is_file() and p.suffix in ("", ".md", ".js", ".json", ".svg", ".py", ".sh", ".swift") and "tests" not in rel.parts:
-            put(CURRENT / rel, p.read_bytes(), os.access(p, os.X_OK))
-    wrapper = '#!/bin/sh\nexec ' + shlex.join([sys.executable, str(CURRENT / NAME)]) + ' "$@"\n'
-    put(BIN / NAME, wrapper.encode(), True)
+    if dev is None:
+        runtime = [source / name for name in ("herdr-kit", "VERSION", "layout.json", "defaults.json", "preferences.json")]
+        for folder in ["mods", "templates", "skills", "bin", "bridge"]:
+            runtime.extend((source / folder).rglob("*"))
+        for p in runtime:
+            rel = p.relative_to(source)
+            if p.is_file() and p.suffix in ("", ".md", ".js", ".json", ".svg", ".py", ".sh", ".swift") and "tests" not in rel.parts:
+                put(CURRENT / rel, p.read_bytes(), os.access(p, os.X_OK))
+        wrapper = '#!/bin/sh\nexec ' + shlex.join([sys.executable, str(CURRENT / NAME)]) + ' "$@"\n'
+        put(BIN / NAME, wrapper.encode(), True)
     mod("kit-settings")
     if cfg["notes"]:
         helper("herdr-notes")
         mod("notes")
         mod("sheet-tabs-notes")
-        if cfg["apple_suggestions"]:
+        if cfg["apple_suggestions"] and (dev is None or dev.get(str(CURRENT / "mods/notes/suggest.swift"), {}).get("value") !=
+                                         pack((source / "mods/notes/suggest.swift").read_bytes(), 0o600)):
+            if dev is not None:
+                put(CURRENT / "mods/notes/suggest.swift", (source / "mods/notes/suggest.swift").read_bytes())
             out = stage / "suggest"
-            run("swiftc", "-swift-version", "6", ROOT / "mods/notes/suggest.swift", "-o", out)
+            run("swiftc", "-swift-version", "6", source / "mods/notes/suggest.swift", "-o", out)
             put(BIN / "herdr-notes-suggest", out.read_bytes(), True)
         if cfg["shortcuts"]:
             fields[APP / "keys.json"] = {"global/cmd-shift-n": "layout.toggle:notes",
@@ -245,6 +259,14 @@ def build(cfg, stage, app):
         helper("lid-awake")
     if cfg["toasts"]:
         mod("toast-top")
+    if dev is not None:
+        if cfg["hybrid"]:
+            helper("hc-visible")
+            helper("hc-sweep")
+        if cfg["tab_titles"]:
+            helper("herdr-tab-title.sh")
+        put(APP / "layouts/herdr-kit.json", encode(layout(cfg, source)))
+        return files, fields
     if cfg["tab_titles"]:
         require(shutil.which("jq") and shutil.which("hc"), "Tab titles need jq and hc")
         helper("herdr-tab-title.sh")
@@ -360,7 +382,7 @@ def shared_changes(old, new, changes, conflicts):
             changes[path] = (before, pack(encode(doc), before[1] if before else 0o600))
 
 
-def transition(old, new, preview=False, adopt=False, uninstall=False, settings=None):
+def transition(old, new, preview=False, adopt=False, uninstall=False, settings=None, development=False):
     changes, conflicts = {}, []
     prior, wanted = old.get("files", {}), new.get("files", {})
     for filename in sorted(prior.keys() | wanted.keys()):
@@ -391,8 +413,11 @@ def transition(old, new, preview=False, adopt=False, uninstall=False, settings=N
     if not changes and old == new:
         print("Already current.")
         return
-    changes[PREVIOUS] = (snapshot(PREVIOUS), None if uninstall or not old else pack(encode(old), 0o600))
-    changes[STATE] = (snapshot(STATE), None if uninstall else pack(encode(new), 0o600))
+    if development:
+        changes[DEV] = (snapshot(DEV), pack(encode(new), 0o600) if "source" in new else None)
+    else:
+        changes[PREVIOUS] = (snapshot(PREVIOUS), None if uninstall or not old else pack(encode(old), 0o600))
+        changes[STATE] = (snapshot(STATE), None if uninstall else pack(encode(new), 0o600))
     done, started, stopped = [], [], []
     domain = f"gui/{os.getuid()}"
     jobs = [p for p in changes if p.parent == HOME / "Library/LaunchAgents"]
@@ -421,7 +446,65 @@ def transition(old, new, preview=False, adopt=False, uninstall=False, settings=N
         for job in stopped:
             subprocess.run(["launchctl", "bootstrap", domain, job], check=False)
         raise
+    if development:
+        print("Live reload active." if "source" in new else "Restored installed release.")
+        return
     print("Removed managed files." if uninstall else f"Installed Herdr Kit {new['version']}.")
+
+
+def development(release, operation):
+    active = read(DEV)
+    if operation in (None, "status"):
+        print("Live reload:", active["source"] if active else "off")
+        if active:
+            result = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/local.herdr-kit.dev"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print("Watcher:", "loaded" if not result.returncode else "unloaded")
+        print("Installed release:", release.get("version", "none"))
+        return
+    require(release, "Install a published release first")
+    if operation == "stop":
+        if active:
+            transition(active, release, development=True)
+        return
+    require(operation in ("start", "sync"), "Use dev start, sync, status or stop")
+    if operation == "start":
+        require(ROOT != CURRENT, "Run ./herdr-kit dev start from the source checkout")
+        require(not active or active["source"] == str(ROOT), "Run herdr-kit dev stop before switching checkouts")
+    else:
+        require(active, "Start live reload from the checkout first")
+    old = active or release
+    source = Path(active["source"]) if active else ROOT
+    app = shutil.which("herdr-app")
+    require(app and (source / "layout.json").is_file(), "Missing Herdr or development checkout")
+    new = json.loads(json.dumps(old))
+    new["source"] = str(source)
+    with tempfile.TemporaryDirectory() as tmp:
+        files, _ = build(release["features"], Path(tmp), app, source, old["files"])
+    if not active:
+        # Keep a working stop command even when the checkout changes or disappears.
+        files[CURRENT / NAME] = ((ROOT / NAME).read_bytes(), 0o700)
+        label = "local.herdr-kit.dev"
+        job = plistlib.loads(service(label, [BIN / NAME, "dev", "sync"]))
+        job.pop("KeepAlive")
+        paths = [source / "layout.json"]
+        for folder in ("mods", "bin"):
+            base = source / folder
+            paths.append(base)
+            paths.extend(p for p in base.rglob("*") if p.is_dir() or p.suffix in ("", ".js", ".svg", ".json", ".swift", ".sh"))
+        job.update(WatchPaths=sorted(map(str, paths)), ThrottleInterval=1)
+        files[HOME / "Library/LaunchAgents" / (label + ".plist")] = (plistlib.dumps(job), 0o600)
+    for path, value in files.items():
+        new["files"][str(path)] = {"value": pack(*value)}
+    for name in list(new["files"]):
+        path = Path(name)
+        if path.parent.parent == APP / "mods" and path not in files:
+            del new["files"][name]
+    transition(old, new, development=True)
+
+
+def require_release_mode():
+    require(not DEV.exists(), "Live reload is active. Run herdr-kit dev stop first.")
 
 
 def install(old, args, changes=None):
@@ -455,6 +538,10 @@ def version(s):
 
 def update(old, check):
     require(old, "Install first")
+    if not check and DEV.exists():
+        if os.environ.get("HERDR_KIT_SCHEDULED"):
+            return
+        require_release_mode()
     if not check and os.environ.get("HERDR_KIT_SCHEDULED") and (not options()["updates"] or (DATA / "paused").exists()):
         return
     if not check and os.environ.get("HERDR_KIT_SCHEDULED"):
@@ -531,6 +618,7 @@ def available_tools():
 
 def panel(args):
     action = args.operation or "status"
+    require(action not in ("start", "stop", "sync"), "Unknown panel action")
     changes = json.loads(args.changes)
     require(isinstance(changes, dict), "Expected a settings object")
     require(action == "apply" or not changes, "Use Apply to change settings")
@@ -553,6 +641,7 @@ def panel(args):
         elif action != "status":
             with (DATA / "lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                require_release_mode()
                 old = read(STATE, {})
                 require(old and old["version"] == VERSION, "Reopen settings after the installation changes.")
                 if action == "apply":
@@ -566,7 +655,7 @@ def panel(args):
     user = read(CONFIG, {})
     require(isinstance(user, dict), "Expected an object in config.json")
     config = {**read(ROOT / "defaults.json"), **user}
-    print(json.dumps(dict(version=state["version"], config=config, enabled=state["features"],
+    print(json.dumps(dict(version=state["version"], development=DEV.exists(), config=config, enabled=state["features"],
                           tools=available_tools(), available=available, paused=(DATA / "paused").exists(), rollback=PREVIOUS.is_file(),
                           trusted=all((CONFIG.parent / key).is_file() for key in ("origin", "allowed_signers")),
                           message=messages[action])))
@@ -594,8 +683,8 @@ def desktop_updates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume", "panel"])
-    parser.add_argument("operation", nargs="?", choices=["status", "apply", "check", "update", "rollback", "resume"])
+    parser.add_argument("action", choices=["dev", "plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume", "panel"])
+    parser.add_argument("operation", nargs="?", choices=["start", "sync", "stop", "status", "apply", "check", "update", "rollback", "resume"])
     parser.add_argument("changes", nargs="?", default="{}")
     parser.add_argument("--ota", action="store_true", help="Enable daily signed updates from a release package")
     parser.add_argument("--repository")
@@ -605,7 +694,10 @@ def main():
     os.umask(0o077)
     if args.action == "panel":
         return panel(args)
-    require(not args.operation, "Unexpected extra arguments")
+    if args.action != "dev":
+        require(not args.operation, "Unexpected extra arguments")
+    if args.action in ("plan", "install", "trust") or args.ota:
+        require_release_mode()
     if args.ota:
         require(args.action == "install", "--ota applies to install only")
         require((ROOT / "release.pub").is_file(), "Use the packaged release or configure trust manually.")
@@ -633,16 +725,21 @@ def main():
         return install(read(STATE, {}), args)
     DATA.mkdir(parents=True, exist_ok=True)
     with (DATA / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if args.action == "dev" else fcntl.LOCK_EX | fcntl.LOCK_NB)
         old = read(STATE, {})
+        if args.action == "dev":
+            return development(old, args.operation)
         if args.action == "doctor":
+            if DEV.exists():
+                old = read(DEV)
+                print("Live reload:", old["source"], "(OTA deferred)")
             for cmd in ["herdr-app", "hc", "jq", "codex", "claude", "swiftc"]:
                 print(cmd, shutil.which(cmd) or "unavailable")
             desktop_updates()
             print("Installed", old.get("version", "none"))
             print("Configuration", options())
             print("Scheduled updates paused", (DATA / "paused").exists())
-            for label in ("local.herdr-kit.bridge", "local.herdr-kit.update"):
+            for label in ("local.herdr-kit.bridge", "local.herdr-kit.update", "local.herdr-kit.dev"):
                 if (HOME / "Library/LaunchAgents" / (label + ".plist")).exists():
                     status = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -651,6 +748,7 @@ def main():
                 transition(old, json.loads(json.dumps(old)), preview=True)
                 compatibility(old)
             return
+        require_release_mode()
         if args.action == "install":
             return install(old, args, {"updates": True} if args.ota else None)
         require(old, "No managed installation")
@@ -668,5 +766,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, SyntaxError, KeyError, subprocess.SubprocessError) as exc:
         sys.exit(f"herdr-kit: {exc}")

@@ -5,9 +5,10 @@ Run these checks from the Kit checkout on macOS. Use Python 3.9 or later, the He
 ```sh
 bash tests/check.sh
 bash tests/smoke-macos.sh
-bash tests/upgrade-macos.sh
 git diff --check
 ```
+
+For a versioned release candidate, also run `bash tests/upgrade-macos.sh` after committing the version change.
 
 The [upgrade smoke test](../tests/README.md) uses the local v0.2.1 tag and the candidate commit at HEAD. Commit the candidate on a feature branch first. It uses a temporary signing key and local mirror.
 

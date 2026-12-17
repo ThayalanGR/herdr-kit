@@ -1,5 +1,6 @@
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -42,6 +43,57 @@ class KitTest(unittest.TestCase):
         result = subprocess.run(cmd, env=self.env, cwd=cwd or self.home, capture_output=True, text=True)
         self.assertEqual(bool(result.returncode), fail, result.stdout + result.stderr)
         return result.stdout + result.stderr
+
+    def test_local_development(self):
+        ctl = self.bin / "launchctl"
+        ctl.write_text('#!/bin/sh\ncase "$1" in print) test -e "$HOME/active";; bootstrap) touch "$HOME/active";; bootout) unlink "$HOME/active";; esac\n')
+        ctl.chmod(0o700)
+        self.call(KIT, "install")
+        data = self.home / ".local/share/herdr-kit"
+        before = (data / "state.json").read_bytes()
+        original = self.notes.read_bytes()
+        source = self.home / "source"
+        source.mkdir()
+        for folder in ["mods", "bin"]:
+            shutil.copytree(ROOT / folder, source / folder)
+        for name in ["herdr-kit", "layout.json", "VERSION"]:
+            shutil.copy2(ROOT / name, source / name)
+        cli = self.bin / "herdr-kit"
+        self.call(source / "herdr-kit", "dev", "start")
+        self.assertTrue(json.loads(self.call(cli, "panel", "status"))["development"])
+        job = self.home / "Library/LaunchAgents/local.herdr-kit.dev.plist"
+        edit = source / "mods/notes/main.js"
+        self.assertIn(str(edit), plistlib.loads(job.read_bytes())["WatchPaths"])
+        edit.write_bytes(original + b"\n// working change")
+        self.call(cli, "dev", "sync")
+        self.assertEqual(self.notes.read_bytes(), edit.read_bytes())
+        stamp = self.notes.stat().st_mtime_ns
+        self.call(cli, "dev", "sync")
+        self.assertEqual(stamp, self.notes.stat().st_mtime_ns)
+        for action in [("install",), ("rollback",), ("uninstall",), ("panel", "apply", "{}"), ("update",)]:
+            self.assertIn("dev stop", self.call(cli, *action, fail=True))
+        self.env["HERDR_KIT_SCHEDULED"] = "1"
+        self.call(cli, "update")
+        self.env.pop("HERDR_KIT_SCHEDULED")
+        (self.bin / "herdr-app").write_text('#!/bin/sh\n[ "$1" != check ] || exit 1\n')
+        edit.write_text("broken")
+        self.call(cli, "dev", "sync", fail=True)
+        self.assertEqual(stamp, self.notes.stat().st_mtime_ns)
+        edit.write_bytes(self.notes.read_bytes())
+        helper = source / "bin/herdr-notes"
+        helper.write_text("#!/usr/bin/env python3\nif :")
+        self.assertIn("syntax", self.call(cli, "dev", "sync", fail=True))
+        self.notes.write_text("manual")
+        self.call(cli, "dev", "stop", fail=True)
+        self.assertEqual(self.notes.read_text(), "manual")
+        self.notes.write_bytes(original + b"\n// working change")
+        shutil.rmtree(source)
+        self.call(cli, "dev", "stop")
+        self.assertEqual(self.notes.read_bytes(), original)
+        self.assertEqual((data / "state.json").read_bytes(), before)
+        self.assertFalse((data / "previous.json").exists())
+        self.assertFalse(job.exists())
+        self.assertFalse((data / "dev.json").exists())
 
     def test_desktop_updates(self):
         launcher = self.bin / "herdr-app"

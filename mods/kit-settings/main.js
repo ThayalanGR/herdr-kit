@@ -159,7 +159,7 @@ export default class KitSettings extends View {
   setting(t, [key, name, detail, auto]) {
     const changed = Object.prototype.hasOwnProperty.call(this.changes, key);
     const value = this.value(key);
-    const disabled = Boolean(this.pending) ||
+    const disabled = Boolean(this.pending || this.status.development) ||
       (key === "updates" && !this.status.trusted && !this.status.config.updates);
     const label = div().font_semibold().child(name);
     const control = auto
@@ -213,7 +213,7 @@ export default class KitSettings extends View {
 
   updates(t, dirty) {
     const { available, paused, rollback, trusted } = this.status;
-    const busy = Boolean(this.pending);
+    const busy = Boolean(this.pending || this.status.development);
     return [
       this.group(t, "Signed releases", [
         v_flex().px(12).py(10).gap(7).border_t(1).border_color(t.border)
@@ -274,7 +274,7 @@ export default class KitSettings extends View {
         .child(svg("mods/kit-settings/mark.svg").size(19).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().font_semibold().text_size(17).child("Herdr Kit Settings"))
-        .child(div().text_size(11).text_color(t.muted).child(this.status ? `Installed · ${this.status.version}` : "Local installation")))
+        .child(div().text_size(11).text_color(t.muted).child(this.status ? `${this.status.development ? "Development · Base" : "Installed ·"} ${this.status.version}` : "Local installation")))
       .when(!this.confirm, el => el.child(button(t, "kit-close", "Close", cx => this.dismiss(cx), { disabled: busy })));
     root.child(header);
     if (this.confirm) {
@@ -291,7 +291,8 @@ export default class KitSettings extends View {
           }, { primary: true }))));
     }
 
-    const message = BUSY[this.pending] || this.error || this.status?.message;
+    const message = BUSY[this.pending] || this.error || (this.status?.development
+      ? "Live reload active. Run herdr-kit dev stop before applying settings or updates." : this.status?.message);
     const body = v_flex().id("kit-content").flex_1().min_h(0).overflow_y_scrollbar().px(18).py(12).gap(10);
     if (this.status) {
       const pages = [["features", "Features"], ["updates", "Updates"]];
@@ -319,6 +320,6 @@ export default class KitSettings extends View {
           .child(blocked ? "Resolve requirements in Features" : count ? `${count} pending ${count === 1 ? "change" : "changes"}`
             : this.status ? "All changes applied" : ""))
         .child(button(t, "reload", "Reload status", cx => this.run("status", cx), { disabled: busy }))
-        .child(button(t, "apply", "Apply changes", cx => this.run("apply", cx), { primary: true, disabled: busy || !count || blocked })));
+        .child(button(t, "apply", "Apply changes", cx => this.run("apply", cx), { primary: true, disabled: busy || !count || blocked || this.status?.development })));
   }
 }
