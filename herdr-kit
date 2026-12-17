@@ -78,6 +78,25 @@ def options(user=None):
     return cfg
 
 
+def notes_menu():
+    stock = APP / "mods/menu/main.js"
+    if not stock.is_file() or read(APP / "layouts/main.json").get("terminal_menu", "menu") != "menu":
+        return None
+    text = stock.read_text()
+    signature = "function items(p, git) {"
+    if text.count(signature) != 1 or "terminals" not in text:
+        return None
+    return text.replace(signature, """function items(p, git) {
+  const list = stockItems(p, git);
+  if (p?.tab !== "pane") return list;
+  const term = terminals().find(t => t.address === p.target?.terminal);
+  if (term?.selection) list.unshift(["Insert into active note", "sheet-tabs-notes.capture-" + term.address, {}]);
+  return list;
+}
+
+function stockItems(p, git) {""")
+
+
 def layout(cfg, source=ROOT):
     base = read(APP / "layouts/main.json")
     require(base, "Open Herdr once to initialize layouts/main.json")
@@ -103,6 +122,8 @@ def layout(cfg, source=ROOT):
     if cfg["notes"]:
         require("notes" not in nodes and (nodes["tabs"].get("content") or {}).get("mod") == "sheet-tabs",
                 "Incompatible stock tabs or existing notes node")
+        if notes_menu():
+            base["terminal_menu"] = "notes-menu"
         nodes["tabs"]["content"]["mod"] = "sheet-tabs-notes"
         nodes["sheet"]["children"].append(parts["notes"])
     status = parts["status"]
@@ -191,12 +212,16 @@ def build(cfg, stage, app, source=ROOT, dev=None):
             data = b"#!" + os.fsencode(sys.executable) + b"\n" + data.split(b"\n", 1)[1]
         put(BIN / name, data, True)
 
-    def mod(name, icons=()):
+    def mod(name, icons=(), generated=None):
         target = stage / name
         target.mkdir()
-        for p in (source / "mods" / name).iterdir():
-            if p.suffix in (".json", ".js", ".svg"):
-                shutil.copyfile(p, target / p.name)
+        if generated:
+            (target / "main.js").write_text(generated)
+            (target / "mod.json").write_bytes(encode({"place":"none"}))
+        else:
+            for p in (source / "mods" / name).iterdir():
+                if p.suffix in (".json", ".js", ".svg"):
+                    shutil.copyfile(p, target / p.name)
         for icon in icons:
             shutil.copyfile(source / "mods/claude-limits" / icon, target / icon)
         if name in ("claude-limits", "codex-limits", "keep-awake"):
@@ -235,6 +260,8 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         helper("herdr-notes")
         mod("notes")
         mod("sheet-tabs-notes")
+        if menu := notes_menu():
+            mod("notes-menu", generated=menu)
         if cfg["apple_suggestions"] and (dev is None or dev.get(str(CURRENT / "mods/notes/suggest.swift"), {}).get("value") !=
                                          pack((source / "mods/notes/suggest.swift").read_bytes(), 0o600)):
             if dev is not None:
@@ -481,7 +508,7 @@ def development(release, operation):
     new["source"] = str(source)
     with tempfile.TemporaryDirectory() as tmp:
         files, _ = build(release["features"], Path(tmp), app, source, old["files"])
-    if not active:
+    if operation == "start":
         # Keep a working stop command even when the checkout changes or disappears.
         files[CURRENT / NAME] = ((ROOT / NAME).read_bytes(), 0o700)
         label = "local.herdr-kit.dev"

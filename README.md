@@ -36,6 +36,12 @@ Claude and Codex share the status bar. When space is tight, the meters hide coun
 
 Update checks and installs require a trusted release source. A plain install skips this step. To enable signed updates later, verify the release key and run `./install.command --ota` from the release folder. Rollback works locally. Rolling back to a version before 0.2.0 removes the settings panel. The CLI remains available.
 
+## Working with selections
+
+In Notes, extend a selection across blocks with Shift and the arrow keys ↑ or ↓. Use ⌘B or ⌘I for bold or italic within a block. For precise mouse selection, right-click and choose **Select across blocks**. Select any part of the Markdown, then right-click **Insert into active agent** to paste it without submitting. Escape returns to formatted blocks.
+
+Select terminal output and right-click **Insert into active note**. Use Shift-right-click if the terminal program handles the mouse. Notes inserts at the last caret or appends when there is no caret. With a custom terminal menu use the selection button in Notes instead.
+
 ## Agent handoffs
 
 With Hybrid enabled, run `hc-visible --handoff review . "Review the current changes"` inside a Herdr terminal. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.

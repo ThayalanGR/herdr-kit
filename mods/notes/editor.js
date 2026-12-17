@@ -7,6 +7,10 @@ const corrections = {
   doesnt:"doesn't", dont:"don't", wontt:"won't", acheive:"achieve", occured:"occurred", sucess:"success",
   definetly:"definitely", tommorow:"tomorrow", enviroment:"environment", deplyoment:"deployment",
   sugestions:"suggestions", sugggestion:"suggestion", exisiting:"existing", optimial:"optimal",
+  develpoment:"development", developement:"development", develoment:"development", improvment:"improvement",
+  correciton:"correction", suggesiton:"suggestion", suggesstion:"suggestion",
+  functon:"function", accross:"across", shoud:"should", agnet:"agent", tehre:"there", adnroid:"android",
+  intutive:"intuitive", seleced:"selected", postion:"position", exisitng:"existing", wroking:"working",
   thsi:"this", freind:"friend", wierd:"weird", untill:"until", alos:"also", usefull:"useful"
 };
 const ghost = "\u200b";
@@ -27,6 +31,8 @@ const task = /^([ \t]*[-+*]\s+\[)([ xX])(\]\s+)/;
 const taskPrefix = text => text.match(task)?.[0] || "";
 const listPrefix = /^([ \t]*)([-+*]|\d+[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
 const markerPrefix = text => text.match(listPrefix)?.[0] || "";
+const heading = /^(#{1,6}) /;
+const prefixOf = text => markerPrefix(text) || text.match(heading)?.[0] || "";
 const imageLine = /^!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))\)\s*$/;
 let nextEditor = 0;
 
@@ -55,11 +61,17 @@ function splitBlocks(body) {
   return blocks;
 }
 
+const navigation = ["up","down","shift-up","shift-down","cmd-a","cmd-up","cmd-down","cmd-shift-up","cmd-shift-down"];
+const formatKeys = ["cmd-b","cmd-i"];
+const listKeys = ["tab","shift-tab"].map(keystroke => ({
+  keystroke,context:"HerdrKitNoteList",action:keystroke === "tab" ? "herdr_kit_indent" : "herdr_kit_outdent"
+}));
+const binding = keystroke => ({keystroke, context:"HerdrKitNoteBody", action:"herdr_kit_note_"+keystroke.replace(/-/g,"_")});
 const completion = {keystroke:"tab", action:"herdr_kit_notes_accept", context:"HerdrKitNotesCompletion"};
 
 export default class Editor {
   static bindKeys(cx) {
-    cx.bind_keys([completion]);
+    cx.bind_keys([completion,...listKeys,...navigation.concat(formatKeys).map(binding)]);
   }
 
   constructor(bodyString, callbacks) {
@@ -71,7 +83,7 @@ export default class Editor {
     this.body = bodyString;
     this.active = this.blocks[0];
     this.editing = !this.active.text;
-    this.input = TextareaState.new({ value: this.active.text.slice(markerPrefix(this.active.text).length) });
+    this.input = TextareaState.new({ value: this.active.text.slice(prefixOf(this.active.text).length) });
     this.input.set_auto_grow(1, 80);
     this.scroll = ScrollHandle.new();
     this.undo = [];
@@ -107,9 +119,82 @@ export default class Editor {
     this.input.focus();
   }
 
+  offset(block = this.active) {
+    let start = 0;
+    for (const current of this.blocks) {
+      if (current === block) break;
+      start += current.text.length + 1;
+    }
+    return start;
+  }
+
+  selectRange(anchor, head, cx) {
+    this.dismiss();
+    this.contextMenu = null;
+    this.range = {anchor,head};
+    this.editing = true;
+    this.syncing = true;
+    this.input.set_value(this.body);
+    this.input.set_selected_range({start:Math.min(anchor,head),end:Math.max(anchor,head)});
+    this.syncing = false;
+    this.focus();
+    cx.notify();
+  }
+
+  atOffset(pos, cx) {
+    for (const block of this.blocks) {
+      if (pos <= block.text.length) return this.activate(block,pos,cx);
+      pos -= block.text.length + 1;
+    }
+    const last = this.blocks[this.blocks.length-1];
+    this.activate(last,last.text.length,cx);
+  }
+
+  replaceRange(value, caret, cx) {
+    const previous = this.snapshot();
+    this.blocks = splitBlocks(value).map(text => this.block(text));
+    this.atOffset(caret,cx);
+    this.commit(cx,previous);
+  }
+
+  vertical(chord,cx) {
+    const up = chord.endsWith("up"), extend = chord.includes("shift");
+    const {start,end} = this.input.selected_range();
+    const base = this.range ? 0 : this.offset() + prefixOf(this.active.text).length;
+    const reversed = this.range?.head === start && this.range?.anchor === end;
+    const anchor = base + (reversed ? end : start);
+    const head = base + (reversed ? start : end);
+    const lines = this.body.split("\n");
+    const index = this.body.slice(0,head).split("\n").length - 1;
+    const here = head ? this.body.lastIndexOf("\n",head-1)+1 : 0;
+    const column = this.column ?? Math.max(0,head-here-prefixOf(lines[index]).length);
+    const target = index + (up ? -1 : 1);
+    let pos = up ? 0 : this.body.length;
+    if (!chord.startsWith("cmd-") && lines[target] != null) {
+      const line = lines[target];
+      const left = up ? here-line.length-1 : here+lines[index].length+1;
+      pos = left + Math.min(line.length,prefixOf(line).length+column);
+      if (/[\uDC00-\uDFFF]/.test(this.body[pos] || "")) pos--;
+    }
+    if (extend) this.selectRange(anchor,pos,cx);
+    else this.atOffset(pos,cx);
+    this.column = column;
+  }
+
+  capture(text,cx) {
+    if (this.range) this.atOffset(this.input.selected_range().end,cx);
+    const append = !this.positioned;
+    if (append) this.resume(cx);
+    this.dismiss();
+    if (append && this.active.text) text = "\n"+text;
+    const end = this.input.selected_range().end;
+    this.input.set_selected_range({start:end,end});
+    this.insert(text,cx);
+  }
+
   selection() {
     const { start, end } = this.input.selected_range();
-    return this.input.value().slice(start, end);
+    return this.input.value().slice(start, end).replace(ghost,"");
   }
 
   release() {
@@ -122,11 +207,16 @@ export default class Editor {
 
   sourceRange() {
     const { start, end } = this.input.selected_range();
-    const offset = markerPrefix(this.active.text).length;
+    if (this.range) return {start:0,end:0};
+    const offset = prefixOf(this.active.text).length;
     return { start:start + offset, end:end + offset };
   }
 
   insert(text, cx) {
+    if (this.range) {
+      const {start,end} = this.input.selected_range();
+      return this.replaceRange(this.body.slice(0,start)+text+this.body.slice(end),start+text.length,cx);
+    }
     const { start, end } = this.sourceRange();
     const value = this.active.text.slice(0, start) + text + this.active.text.slice(end);
     const pieces = splitBlocks(value);
@@ -141,11 +231,12 @@ export default class Editor {
 
   activate(block, offset, cx, selectionEnd = offset) {
     this.dismiss();
+    this.range = this.column = this.contextMenu = null;
     this.active = block;
     this.editing = true;
     this.menuIndex = 0;
     this.syncing = true;
-    const prefix = markerPrefix(block.text);
+    const prefix = prefixOf(block.text);
     this.input.set_value(block.text.slice(prefix.length));
     const clamp = i => Math.max(0, Math.min(i,block.text.length) - prefix.length);
     this.input.set_selected_range({ start:clamp(offset), end:clamp(selectionEnd) });
@@ -196,11 +287,13 @@ export default class Editor {
 
   inputChanged(cx) {
     if (this.syncing) return;
+    this.column = this.contextMenu = null;
+    if (this.range) return this.replaceRange(this.input.value(),this.input.selected_range().end,cx);
     const choice = this.choices()[this.menuIndex];
     this.dismiss();
     this.hideFormats = false;
     const old = this.active.text;
-    const prefix = markerPrefix(old);
+    const prefix = prefixOf(old);
     let value = prefix + this.input.value();
     if (old === value) return;
     if (this.quickMarker && old === this.quickMarker) {
@@ -242,7 +335,7 @@ export default class Editor {
       this.replaceBlock([value.toLowerCase() === "[x] " ? "- [x] " : "- [ ] "],0,6,cx);
       return;
     }
-    if (markerPrefix(value) !== prefix && !value.includes("\n")) {
+    if (prefixOf(value) !== prefix && !value.includes("\n")) {
       this.replaceBlock([value],0,end,cx);
       return;
     }
@@ -308,7 +401,7 @@ export default class Editor {
     return start === end && end === this.input.value().length - (this.hint && this.input.tokens ? 1 : 0);
   }
 
-  schedule(cx) {
+  schedule(cx, immediate = false) {
     this.dismiss();
     const prefix = this.input.value().split("\n").pop();
     if (prefix.trim().length < 5 || prefix.startsWith("/") || fenceStart.test(prefix) || !this.atEnd()) return;
@@ -317,10 +410,24 @@ export default class Editor {
     const generation = this.generation;
     const valid = () => generation === this.generation && !this.released && this.atEnd() &&
       this.callbacks.context()?.key === context.key;
+    const partial = prefix.match(/(?:^|\s)([a-zA-Z]{3,})$/)?.[1];
+    if (partial && !prefix.includes("`")) {
+      const start = this.offset() + prefixOf(this.active.text).length + this.input.value().length - prefix.length;
+      const prior = this.body.slice(Math.max(0,start-6000),start);
+      const candidates = prior.match(/[A-Za-z]{5,}/g) || [];
+      const word = candidates.reverse().find(word => word.length > partial.length &&
+        word.toLowerCase().startsWith(partial.toLowerCase()));
+      if (word) {
+        this.showHint(word.slice(partial.length),context);
+        cx.notify();
+        return;
+      }
+    }
     const words = prefix.match(/[a-z0-9]+/gi)?.slice(-3);
     if (words?.length >= 2) {
       const phrase = words.join(" ").toLowerCase();
-      const history = this.body.slice(0,this.body.lastIndexOf(prefix));
+      const end = this.offset()+this.active.text.length-prefix.length;
+      const history = this.body.slice(Math.max(0,end-6000),end);
       const index = history.toLowerCase().lastIndexOf(phrase);
       if (index >= 0 && prefix.trimEnd().toLowerCase().endsWith(phrase)) {
         const rest = history.slice(index+phrase.length).match(/^ +[a-zA-Z][a-zA-Z0-9 '-]{1,54}/)?.[0];
@@ -331,7 +438,7 @@ export default class Editor {
         }
       }
     }
-    cx.timer.after(context.delay ?? 180, cx => {
+    cx.timer.after(immediate ? 0 : context.delay ?? 100, cx => {
       if (!valid()) return;
       if (this.busy) { this.queued = valid; return; }
       this.busy = true;
@@ -351,7 +458,7 @@ export default class Editor {
           this.busy = false;
           const queued = this.queued;
           this.queued = null;
-          if (queued?.()) this.schedule(cx);
+          if (queued?.()) this.schedule(cx,true);
           cx.notify();
         }
       });
@@ -401,8 +508,45 @@ export default class Editor {
     this.replaceBlock([before, next + after], 1, next.length, cx);
   }
 
+  format(chord,cx) {
+    this.dismiss();
+    const mark = chord === "cmd-b" ? "**" : "*";
+    const value = this.input.value();
+    const {start,end} = this.input.selected_range();
+    const selected = value.slice(start,end);
+    if (this.range && selected.includes("\n")) return;
+    const remove = start >= mark.length && value.slice(start-mark.length,start) === mark &&
+      value.slice(end,end+mark.length) === mark;
+    const left = value.slice(0,remove ? start-mark.length : start) + (remove ? "" : mark);
+    const next = left + selected + (remove ? "" : mark) + value.slice(remove ? end+mark.length : end);
+    const prefix = this.range ? "" : prefixOf(this.active.text);
+    const offset = prefix.length + left.length;
+    if (this.range) {
+      this.replaceRange(next,offset,cx);
+      this.selectRange(offset,offset+selected.length,cx);
+    } else this.replaceBlock([prefix+next],0,offset,cx,offset+selected.length);
+  }
+
   key(event, cx) {
     const chord = event.keystroke;
+    if (!navigation.includes(chord)) this.column = null;
+    if (this.contextMenu && chord === "escape") {
+      this.contextMenu = null;
+      cx.notify();
+      cx.stop_propagation();
+      return true;
+    }
+    if (formatKeys.includes(chord)) {
+      this.format(chord,cx);
+      cx.stop_propagation();
+      return true;
+    }
+    if (this.range && chord === "escape") {
+      this.atOffset(this.input.selected_range().end,cx);
+      cx.stop_propagation();
+      return true;
+    }
+    if (this.range && !navigation.includes(chord) && !["cmd-z","cmd-shift-z","cmd-y"].includes(chord)) return;
     if (this.hint && chord !== "tab" && chord !== "escape") { this.dismiss(); cx.notify(); }
     if (this.hint && (chord === "tab" || chord === "escape")) {
       const text = this.hint;
@@ -413,7 +557,7 @@ export default class Editor {
       return true;
     }
     if (["left","right","up","down","home","end","escape"].includes(chord)) { this.dismiss(); cx.notify(); }
-    const choices = this.choices();
+    const choices = this.range ? [] : this.choices();
     if (choices.length && chord === "escape") {
       this.hideFormats = true;
       cx.notify();
@@ -431,9 +575,13 @@ export default class Editor {
       this.menuIndex = (this.menuIndex + choices.length + (chord === "up" ? -1 : 1)) % choices.length;
       this.formatScroll.scroll_to_item(this.menuIndex);
       cx.notify();
-    } else if (["left","right","up","down"].includes(chord)) {
+    } else if (chord === "cmd-a") {
+      this.selectRange(0,this.body.length,cx);
+    } else if (navigation.includes(chord)) {
+      this.vertical(chord,cx);
+    } else if (["left","right"].includes(chord)) {
       const {start,end} = this.input.selected_range();
-      const backward = chord === "left" || chord === "up";
+      const backward = chord === "left";
       if (start !== end || (backward ? start !== 0 : !this.atEnd())) return;
       const next = this.blocks[this.blocks.indexOf(this.active) + (backward ? -1 : 1)];
       if (!next) return;
@@ -451,6 +599,11 @@ export default class Editor {
       const { start, end } = this.input.selected_range();
       const index = this.blocks.indexOf(this.active);
       if (start !== 0 || end !== 0) return;
+      if (heading.test(this.active.text)) {
+        this.replaceBlock([this.input.value()],0,0,cx);
+        cx.stop_propagation();
+        return true;
+      }
       if (listPrefix.test(this.active.text)) {
         const prefix = this.active.text.match(listPrefix);
         const skip = prefix[1] ? Math.min(2,prefix[1].length) : prefix[0].length;
@@ -533,12 +686,15 @@ export default class Editor {
     }
 
     const check = block.text.match(task);
-    let markdown = structured(block.text) ? block.text : block.text.replace(/([^\n ])\n(?=[^\n])/g,"$1  \n");
+    const plain = block.text.slice(prefixOf(block.text).length);
+    let markdown = heading.test(block.text) ? plain : structured(block.text) ? block.text : block.text.replace(/([^\n ])\n(?=[^\n])/g,"$1  \n");
     if (markerPrefix(block.text)) {
       row.child(this.marker(block,t));
       if (check && check[2] !== " ") row.text_color(t.dim).line_through();
       markdown = block.text.slice(markerPrefix(block.text).length);
     }
+    if (plain && !/[*_`~\[<>]|^---|^\s*\d+\./m.test(plain))
+      return row.child(div().flex_1().min_w(0).child(plain));
     if (!fenceStart.test(markdown)) {
       markdown = markdown.replace(/\[\[([^\]\r\n]+)\]\]/g, (_, title) => {
         const label = title.replace(/([\\\[*_`])/g, "\\$1");
@@ -548,7 +704,7 @@ export default class Editor {
     }
     return row.child(markdown.trim()
       ? TextView.markdown(block.id + "-markdown", markdown).raw_html(false).scrollable(false)
-        .flex_1().min_w(0).on_link_click((url, cx) => {
+        .flex_1().min_w(0).text_size(14).line_height("22px").on_link_click((url, cx) => {
           if (url.startsWith("herdr-note:")) {
             let title;
             try { title = decodeURIComponent(url.slice("herdr-note:".length)); }
@@ -561,19 +717,71 @@ export default class Editor {
       : div().h(22).w_full());
   }
 
+  selectionMenu(t,field) {
+    const {text,dest,point} = this.contextMenu;
+    const menu = v_flex().id(this.id+"-selection").role("menu").w(218).p(5).rounded(8).shadow_lg()
+      .bg(t.popover).border_1().border_color(t.border)
+      .on_mouse_down_out((_,cx) => { this.contextMenu = null; cx.notify(); });
+    const item = (name,label,action) => menu.child(Button.new(this.id+"-"+name).role("menu_item")
+      .flex().items_center().justify_start().text_left().h(30).px(8).rounded(5).cursor_pointer()
+      .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected)).accessibility_label(label).child(label)
+      .on_click((_,cx) => {
+        this.contextMenu = null;
+        cx.stop_propagation();
+        action(cx);
+        cx.notify();
+      }));
+    if (text && dest) item("send","Insert into active agent",cx => this.callbacks.send(dest,text,cx));
+    if (text) item("copy","Copy selection",cx => cx.write_to_clipboard(text));
+    if (!this.range) item("across","Select across blocks",cx => {
+      const {start,end} = this.sourceRange();
+      this.selectRange(this.offset()+start,this.offset()+end,cx);
+    });
+    else item("edit","Return to blocks",cx => this.atOffset(this.input.selected_range().end,cx));
+    const trigger = div().w(1).h(1);
+    return field.child(Popup.new(this.id+"-context",trigger).absolute()
+      .left(point?.x || 0).top(point?.y || 0).anchor("top_left").content(menu));
+  }
+
   render(t) {
-    const choices = this.choices();
+    const choices = this.range ? [] : this.choices();
     return v_flex().id(this.id).flex_1().w_full().min_w(0).min_h(0).overflow_y_scrollbar()
+      .on_window_mouse_up("left",() => { this.dragBlock = null; })
       .track_scroll(this.scroll).px(4).py(2)
       .on_drop((event, cx) => {
         const anchor = this.active;
         for (const path of event.paths) this.importImage(path, cx, anchor);
       })
-      .children(this.blocks.map(block => {
-        const indent = block.text.match(listPrefix)?.[1].length || 0;
-        const row = v_flex().id(block.id).w_full().flex_shrink_0().py(1)
-          .when(Boolean(markerPrefix(block.text)), el => el.pl(Math.min(80,indent*9)))
-          .when(/^#{1,6} /.test(block.text) && block !== this.blocks[0], el => el.pt(8));
+      .children((this.range ? [this.active] : this.blocks).map(block => {
+        const display = this.range ? "" : block.text;
+        const indent = display.match(listPrefix)?.[1].length || 0;
+        const level = display.match(heading)?.[1].length;
+        const size = level ? [0,21,18,16][level] || 14 : 14;
+        const height = Math.max(22,size+7)+"px";
+        const style = el => el.text_size(size).line_height(height).when(Boolean(level), node => node.font_semibold());
+        const row = style(v_flex().id(block.id).w_full().flex_shrink_0().py(1))
+          .on_mouse_down("right",(event,cx) => {
+            if (block !== this.active || !this.editing) this.activate(block,block.text.length,cx);
+            this.dismiss();
+            this.contextMenu = {text:this.selection(),dest:this.callbacks.destination?.(),point:event.local_position};
+            cx.stop_propagation();
+            cx.notify();
+          })
+          .on_mouse_down("left",() => {
+            this.column = null;
+            this.dragBlock = block;
+          })
+          .on_mouse_move((event,cx) => {
+            if (this.range || event.pressed_button !== "left" || !this.dragBlock || this.dragBlock === block) return;
+            const from = this.dragBlock;
+            this.dragBlock = null;
+            const forward = this.offset(from) < this.offset(block);
+            const selected = from === this.active && this.editing ? this.sourceRange() : {start:0,end:from.text.length};
+            this.selectRange(this.offset(from)+(forward ? selected.start : selected.end),
+              this.offset(block)+(forward ? block.text.length : 0),cx);
+          })
+          .when(Boolean(markerPrefix(display)), el => el.pl(Math.min(80,indent*9)))
+          .when(/^#{1,6} /.test(display) && block !== this.blocks[0], el => el.pt(8));
         if (!this.editing || block !== this.active) {
           return row.role("button").accessibility_label("Edit "+(block.text.slice(0,64) || "empty line"))
             .tab_stop(true).focus(s => s.bg(t.hover))
@@ -586,22 +794,32 @@ export default class Editor {
             .child(this.readBlock(block, t));
         }
         // GPUI handles focus traversal before raw Tab events reach the pane.
+        row.key_context("HerdrKitNoteBody");
+        for (const chord of navigation.concat(formatKeys)) row.on_action(binding(chord).action, (_,cx) => this.key(binding(chord),cx));
         const field = row.on_key_down((event, cx) => {
           if (this.inputFocused && !["tab","shift-tab"].includes(event.keystroke)) this.key(event, cx);
         })
           .relative()
           .when(!this.body, el => el.child(div().absolute().left(1).top(1).text_color(t.dim).child("Start writing or type / for blocks")))
           .child(h_flex().w_full().min_w(0).items_start().gap(6)
+            .when(!this.hint && Boolean(markerPrefix(display)), el => {
+              el.id(block.id+"-list").key_context("HerdrKitNoteList");
+              for (const key of listKeys) el.on_action(key.action, (_,cx) => {
+                if (!this.key(key,cx)) window.focus_prev();
+              });
+              return el;
+            })
             .when(Boolean(this.hint), el => el.id(block.id+"-completion").key_context(completion.context)
               .on_action(completion.action, (_,cx) => {
                 if (this.hint) this.key(completion,cx);
               }))
-            .when(Boolean(markerPrefix(block.text)), el => el.child(this.marker(block,t)))
-            .child(Textarea.new(this.input).accessibility_label("Note body").tab_stop(true).flex_1().min_w(0).text_size(14).line_height("22px").text_color(t.foreground)
-              .token(token => div().text_color(t.dim).text_size(14).line_height("22px").truncate()
+            .when(Boolean(markerPrefix(display)), el => el.child(this.marker(block,t)))
+            .child(style(Textarea.new(this.input)).accessibility_label("Note body").flex_1().min_w(0).text_color(t.foreground)
+              .token(token => div().text_color(t.dim).text_size(size).line_height(height).truncate()
                 .max_w(Math.max(24,token.available_width)).child(token.token.label))
               .on_token_click((_,cx) => this.key({keystroke:"tab"},cx))))
           .when(Boolean(this.warning), el => el.child(div().text_size(11).text_color(t.dim).child(this.warning)));
+        if (this.contextMenu) return this.selectionMenu(t,field);
         if (!choices.length) return field;
         const menu = v_flex().id(block.id+"-formats").role("list_box").accessibility_label("Block formats").w(216).max_h(286).p(5).gap(2)
           .overflow_y_scrollbar().track_scroll(this.formatScroll).rounded(9).shadow_lg()

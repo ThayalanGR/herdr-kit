@@ -44,6 +44,21 @@ class KitTest(unittest.TestCase):
         self.assertEqual(bool(result.returncode), fail, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
+    def test_notes_menu(self):
+        stock = self.app / "mods/menu/main.js"
+        stock.parent.mkdir()
+        original = "function items(p, git) { return terminals(); }"
+        stock.write_text(original)
+        self.call(KIT, "install")
+        layout = self.app / "layouts/herdr-kit.json"
+        menu = self.app / "mods/notes-menu/main.js"
+        self.assertEqual(json.loads(layout.read_text())["terminal_menu"], "notes-menu")
+        self.assertIn("Insert into active note", menu.read_text())
+        self.assertEqual(stock.read_text(), original)
+        self.call(KIT, "uninstall")
+        self.assertFalse(menu.exists())
+        self.assertEqual(stock.read_text(), original)
+
     def test_local_development(self):
         ctl = self.bin / "launchctl"
         ctl.write_text('#!/bin/sh\ncase "$1" in print) test -e "$HOME/active";; bootstrap) touch "$HOME/active";; bootout) unlink "$HOME/active";; esac\n')

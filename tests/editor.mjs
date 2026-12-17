@@ -13,6 +13,8 @@ function element(kind, id) {
         else if (key === "children") target.nodes.push(...args[0]);
         else if (key === "content" || key === "trigger") target.nodes.push(args[0]);
         else if (key === "when") { if (args[0]) args[1](receiver); }
+        else if (key === "on_action") (target.props.actions ??= {})[args[0]] = args[1];
+        else if (key === "on_mouse_down" && args[0] === "left") target.props.leftDown = args[1];
         else target.props[key] = args.length === 1 ? args[0] : args;
         return receiver;
       };
@@ -45,6 +47,7 @@ const theme = () => new Proxy({}, { get: (_,key) => key });
 const calls = [];
 const stagedPath = "/test/private/stage/payload";
 let writeFailure;
+let terminal;
 const host = {
   async exec(command,args,opts) {
     calls.push({ command,args,opts });
@@ -61,8 +64,10 @@ const host = {
     return null;
   },
   home: () => "/test",
-  theme, run() {}, checking: () => false, nextCommand() {},
-  focused: () => null, spaces: () => [], terminals: () => [], terminalRows() {}, layout() {},
+  theme, run(...args) { calls.push(args); }, checking: () => false, nextCommand() {},
+  focused: () => terminal && {terminal:terminal.address, selection:terminal.selection},
+  spaces: () => [], terminals: () => terminal ? [terminal] : [],
+  terminalRows() {return {rows:[{cells:[..."abcde"].map(text => ({text}))}]};}, layout() {},
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 
@@ -300,16 +305,14 @@ test("Notes routes Tab to a visible completion before moving focus", t => {
   const dispatch = chord => {
     const tree = notes.render();
     // GPUI resolves actions before bubbling raw key events.
-    const wrapper = find(tree,node => node.props.key_context && find(node,child => child.kind === "Textarea"));
+    const wrapper = find(tree,node => ["HerdrKitNotesCompletion","HerdrKitNoteList"].includes(node.props.key_context) && find(node,child => child.kind === "Textarea"));
     const binding = bindings.find(b => b.keystroke === chord && b.context === wrapper?.props.key_context);
-    if (editor.hint && chord === "tab") {
+    if (editor.inputFocused && (editor.hint || editor.active.text.trimStart().startsWith("- "))) {
       assert.ok(binding,"Missing scoped Tab binding");
-      const [name,handle] = wrapper.props.on_action;
-      assert.equal(name,binding.action);
-      handle({action:name},cx);
+      wrapper.props.actions[binding.action]({action:binding.action},cx);
       return;
     }
-    assert.equal(binding,undefined);
+    if (editor.inputFocused) assert.equal(binding,undefined);
     const field = find(tree,node => node !== tree && typeof node.props.on_key_down === "function" &&
       find(node,child => child.kind === "Textarea"));
     field.props.on_key_down(key(chord),cx);
@@ -340,4 +343,108 @@ test("Notes routes Tab to a visible completion before moving focus", t => {
   editor.inputFocused = false;
   dispatch("tab");
   assert.deepEqual(moves,["next","prev","next"]);
+});
+
+test("vertical arrows keep the column through short rows and list markers", () => {
+  const e = new Editor("one\nsecond\n- x\n- third", {change() {}});
+  e.activate(e.blocks[2],6,cx);
+  e.key(key("up"),cx);
+  assert.equal(e.active.text,"- x");
+  assert.equal(e.input.selected_range().start,1);
+  e.key(key("up"),cx);
+  assert.equal(e.input.selected_range().start,8);
+  e.key(key("down"),cx);
+  e.key(key("down"),cx);
+  assert.equal(e.input.selected_range().start,4);
+});
+
+test("extend and replace across blocks, then undo without losing Markdown", () => {
+  const e = new Editor("first\n- second\n- third",{change() {}});
+  e.activate(e.blocks[0],2,cx);
+  e.key(key("shift-down"),cx);
+  assert.equal(e.selection(),"rst\n- se");
+  e.key(key("shift-down"),cx);
+  assert.equal(e.selection(),"rst\n- second\n- th");
+  e.insert("X",cx);
+  assert.equal(e.body,"fiXird");
+  e.key(key("cmd-z"),cx);
+  assert.equal(e.body,"first\n- second\n- third");
+});
+
+test("repeat completions are immediate and local corrections preserve code", () => {
+  const e = new Editor("Check the deployment\n- check the dep",{change(){},correct:()=>true,context:()=>({key:"a"})});
+  e.activate(e.blocks[1],e.blocks[1].text.length,cx);
+  e.schedule(cx);
+  assert.equal(e.hint,"loyment");
+  e.key(key("tab"),cx);
+  assert.equal(e.active.text,"- check the deployment");
+  e.input.type("develpoment",cx);
+  e.input.type("develpoment ",cx);
+  assert.equal(e.input.value(),"development ");
+  e.input.type("`teh",cx);
+  e.input.type("`teh ",cx);
+  assert.equal(e.input.value(),"`teh ");
+});
+
+test("selection menu sends only the selection and refuses a changed agent", t => {
+  terminal = {address:"t1",program:{agent:true}};
+  t.after(()=>{terminal=null;});
+  const n = notesView();
+  n.open({id:"menu",title:"Test",body:"one\n- two",folder:"",tags:""});
+  const e = n.editor;
+  e.selectRange(1,7,cx);
+  const open = () => {
+    const row = find(e.render(theme()),node => node.props.id === e.active.id);
+    row.props.on_mouse_down[1]({local_position:{x:4,y:8}},cx);
+    return find(e.render(theme()),node => node.props.accessibility_label === "Insert into active agent");
+  };
+  let pasted;
+  const context = {...cx,write_to_clipboard:text=>{pasted=text;}};
+  open().props.on_click({},context);
+  assert.equal(pasted,"ne\n- t");
+  assert.deepEqual(calls.slice(-2),[["pane.focus",{terminal:"t1"}],["terminal.paste"]]);
+  const stale = open();
+  terminal.address = "t2";
+  pasted = null;
+  stale.props.on_click({},context);
+  assert.equal(pasted,null);
+  assert.match(n.error,/changed/);
+});
+
+test("terminal capture appends or inserts at the caret and never overwrites selected text", t => {
+  terminal = {address:"t1",selection:{start:{row:0,col:3},end:{row:0,col:1}}};
+  t.after(()=>{terminal=null;});
+  const n = notesView();
+  n.open({id:"capture",title:"Test",body:"line",folder:"",tags:""});
+  const e = n.editor;
+  e.callbacks.change = () => {};
+  n.capture("t1",cx);
+  assert.equal(e.body,"line\nbcd");
+  e.input.set_selected_range({start:0,end:2});
+  n.capture("t1",cx);
+  assert.equal(e.body,"libcdne\nbcd");
+  n.capture("t2",cx);
+  assert.equal(e.body,"libcdne\nbcd");
+});
+
+test("heading typography matches the editing field and the list marker stays separate", () => {
+  const e = new Editor("## Title\n- item",{change(){}});
+  const read = find(e.render(theme()),node => node.props.id === e.active.id);
+  e.activate(e.active,4,cx);
+  assert.equal(e.input.value(),"Title");
+  const field = find(e.render(theme()),node => node.kind === "Textarea");
+  assert.equal(field.props.text_size,read.props.text_size);
+  assert.equal(field.props.line_height,read.props.line_height);
+});
+
+test("format shortcuts keep list markers out of the selected span", () => {
+  const e = new Editor("- one",{change() {}});
+  e.activate(e.active,2,cx,5);
+  e.key(key("cmd-b"),cx);
+  assert.equal(e.body,"- **one**");
+  assert.equal(e.selection(),"one");
+  e.key(key("cmd-b"),cx);
+  assert.equal(e.body,"- one");
+  e.key(key("cmd-i"),cx);
+  assert.equal(e.body,"- *one*");
 });

@@ -55,7 +55,7 @@ export default class Tabs extends View {
     if (!checking()) cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
-        if (!["new","search","settings"].includes(command)) continue;
+        if (!["new","search","settings"].includes(command) && !command.startsWith("capture-")) continue;
         if (findNode(layout(), "notes")?.hidden) {
           run("layout.show", { id: "notes" });
           cx.timer.after(100, () => run("notes." + command));

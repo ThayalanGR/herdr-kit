@@ -23,14 +23,14 @@ app="$test_home/.config/herdr-app"
 config="$test_home/.config/herdr-kit/config.json"
 data="$test_home/.local/share/herdr-kit"
 kit="$test_home/.local/bin/herdr-kit"
-mkdir -p "$app/layouts" "$app/mods/sheet-tabs" "$(dirname "$config")" "$(dirname "$kit")" "$scratch/tmp"
+mkdir -p "$app/mods/menu" "$app/layouts" "$app/mods/sheet-tabs" "$(dirname "$config")" "$(dirname "$kit")" "$scratch/tmp"
 ln -s "$herdr_app" "$(dirname "$kit")/herdr-app"
 
 # Enable both renderers without access to provider accounts.
 for tool in claude codex jq; do
   ln -s /usr/bin/false "$(dirname "$kit")/$tool"
 done
-stock_assets=(layouts/main.json mods/sheet-tabs/{sidebar.js,foot-left.svg,foot-right.svg})
+stock_assets=(layouts/main.json mods/menu/main.js mods/sheet-tabs/{sidebar.js,foot-left.svg,foot-right.svg})
 for asset in "${stock_assets[@]}"; do
   [[ -f "$stock/$asset" ]] || fail "Missing stock asset $asset in $stock."
   mkdir -p "$scratch/stock/$(dirname "$asset")"

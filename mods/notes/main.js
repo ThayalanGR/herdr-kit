@@ -59,13 +59,14 @@ function button(id, label, action, symbol, active = false) {
     .when(!symbol, el => el.child(label));
 }
 
-function selectionText() {
-  const f = focused();
-  if (!f?.terminal || !f.selection) return "";
+function selectionText(address) {
+  const f = address ? terminals().find(t => t.address === address) : focused();
+  const terminal = address || f?.terminal;
+  if (!terminal || !f?.selection) return "";
   const [a,b] = [f.selection.start, f.selection.end].sort((x,y) => x.row-y.row || x.col-y.col);
   let text = "";
   for (let row = a.row; row <= b.row; row += 128) {
-    const chunk = terminalRows(f.terminal, row, Math.min(128, b.row-row+1));
+    const chunk = terminalRows(terminal, row, Math.min(128, b.row-row+1));
     if (!chunk?.rows.length) throw Error("Selection unavailable");
     chunk.rows.forEach((line, i) => {
       const index = row + i;
@@ -107,6 +108,10 @@ export default class Notes extends View {
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
+        if (command.startsWith("capture-")) {
+          if (this.ready) this.capture(command.slice(8),cx);
+          else this.pendingCommand = command;
+        }
         if (command === "focus" && !this.settingsOpen && !this.menuOpen) {
           if (this.page === "browse") this.search.focus();
           else if (!this.page) this.editor?.resume(cx);
@@ -124,6 +129,35 @@ export default class Notes extends View {
         cx.notify();
       }
     });
+  }
+
+  destination() {
+    const dest = focused()?.terminal;
+    return dest && terminals().some(t => t.address === dest && t.program?.agent) ? dest : null;
+  }
+
+  send(dest,text,cx) {
+    if (!dest || this.destination() !== dest) {
+      this.error = "Agent changed. Choose the destination again.";
+      return;
+    }
+    if (!text) return;
+    cx.write_to_clipboard(text);
+    run("pane.focus",{terminal:dest});
+    run("terminal.paste");
+  }
+
+  capture(address,cx) {
+    try {
+      const text = selectionText(address);
+      if (!text) throw Error("Select terminal text again.");
+      if (!this.editor || this.note?.trashed || this.note?.archived || this.confirm)
+        throw Error("Open an editable note first.");
+      this.menuOpen = this.settingsOpen = false;
+      this.page = "";
+      this.editor.capture(text,cx);
+    } catch (e) { this.error = e.message; }
+    cx.notify();
   }
 
   field(value, placeholder, changed) {
@@ -168,6 +202,7 @@ export default class Notes extends View {
         if (this.pendingCommand === "new") this.create(cx);
         if (this.pendingCommand === "search") this.browse();
         if (this.pendingCommand === "settings") this.showSettings(true);
+        if (this.pendingCommand?.startsWith("capture-")) this.capture(this.pendingCommand.slice(8),cx);
         this.pendingCommand = null;
         for (const note of this.notes) if (this.drafts[note.id]) await this.save(note);
       } catch (e) { this.error = e.message; }
@@ -213,6 +248,8 @@ export default class Notes extends View {
     this.title.on("submit", (_,cx) => this.editor.resume(cx));
     if (!this.editors.has(note.id)) {
       const editor = new Editor(note.body, {
+        destination: () => this.destination(),
+        send: (dest,text,cx) => this.send(dest,text,cx),
         correct: () => this.writing.correct,
         context: () => {
           if (this.writing.provider === "off" || this.menuOpen || this.settingsOpen || this.note !== note || this.page || find(layout(),"notes")?.hidden) return null;
@@ -221,7 +258,7 @@ export default class Notes extends View {
           const {provider,effort,session} = this.writing;
           const local = provider === "auto";
           return {space:space?.name || "", terminal:local && session ? agent?.address || "" : "",
-            provider,model:this.writing[provider],effort,delay:local ? 180 : 850,
+            provider,model:this.writing[provider],effort,delay:local ? 100 : 550,
             key:[space?.id,f?.tab,f?.terminal,provider].join("/")};
         },
         suggest: async context => {
@@ -252,7 +289,8 @@ export default class Notes extends View {
       this.editors.set(note.id, editor);
     }
     this.editor = this.editors.get(note.id);
-    this.editor.editing = !this.editor.active.text;
+    this.editor.contextMenu = null;
+    this.editor.editing = Boolean(this.editor.range) || !this.editor.active.text;
     this.editor.hideFormats = true;
     for (const [id,editor] of this.editors) {
       if (this.tabs.includes(id) || editor.importing) continue;
@@ -921,22 +959,14 @@ export default class Notes extends View {
     root.child(this.content(t));
     if (browsing || this.page === "preview" || this.page === "history") return root;
     const footer = h_flex().flex_none().border_t(1).border_color(t.border).pt(7).gap(4).items_center();
-    const isAgent = () => dest && focused()?.terminal === dest && terminals().some(t => t.address === dest && t.program?.agent);
-    if (!this.page && isAgent()) footer.child(button("insert","← Insert to active agent",cx => {
-      if (!isAgent()) { this.error = "Agent changed. Choose the destination again."; return; }
+    if (!this.page && this.destination()) footer.child(button("insert","← Insert to active agent",cx => {
       const selected = this.editor.selection();
       if (!selected && this.drafts[n.id]) { this.error = "Wait for save before inserting."; return; }
-      cx.write_to_clipboard(selected || "Read this note and its referenced images for context:\n"+n.path);
-      run("pane.focus",{terminal:dest});
-      run("terminal.paste");
+      this.send(dest,selected || "Read this note and its referenced images for context:\n"+n.path,cx);
     }));
     footer.child(button("copy",this.message === "Copied" ? "Copied" : "Copy link",cx => this.share("reference",cx),null,true));
-    if (!this.page && focused()?.selection) root.child(h_flex().flex_none().child(button("capture","Capture selected text",cx => {
-      try {
-        const text = selectionText();
-        if (text) this.editor.insert(text,cx);
-      } catch (e) { this.error = e.message; }
-    })));
+    if (!this.page && focused()?.selection) root.child(h_flex().flex_none().child(
+      button("capture","Insert selection into note",cx => this.capture(dest,cx))));
     footer.child(div().flex_1().min_w(0));
     const pending = Boolean(this.drafts[n.id]);
     const status = this.saveErrors.has(n.id) ? "Error" : pending ? "Saving…" : "Saved";
