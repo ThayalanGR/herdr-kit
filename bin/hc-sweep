@@ -16,35 +16,73 @@ fi
   exit 2
 }
 child=$2
-trap 'echo "Stopped collecting $child. Inspect hc get $child and herdr-app ls. No force close." >&2' ERR
-own=$("$hc" get "$parent" | "$jq" -er --arg id "$parent" '
-  select(.address==$id and .state=="live") | .labels["herdr.tab"] | strings | select(test("^tb[0-9a-f]+$"))')
-snapshot=$("$hc" get "$child" | "$jq" -ec --arg p "$parent" --arg id "$child" '
-  select(.address==$id and .parent==$p and .labels["hybrid.owner"]==$p and
-    .labels["hybrid.mode"]=="worker" and .die_with_parent and
-    (.labels["herdr.pinned"]|not)) | {state,tab:.labels["herdr.tab"],turn,status:.status.state,reported}')
-"$hc" ls --all | "$jq" -e --arg id "$child" 'all(.terminals[]; .parent!=$id)' >/dev/null
-if [[ $("$jq" -r .state <<<"$snapshot") == live ]]; then
-  tab=$("$jq" -er --arg own "$own" '
-    select(.reported and .turn>0 and (.status=="done" or .status=="idle")) |
-    .tab | strings | select(test("^tb[0-9a-f]+$") and .!=$own)' <<<"$snapshot")
-  worker_pane() {
-    "$app" ls | "$jq" -er --arg tab "$tab" --arg child "$child" '
-      [.spaces[].tabs[] | select(.id==$tab and .active==false and
-        [.terminals[].terminal]==[$child]) | .terminals[0].pane] |
-        select(length==1) | .[0] | strings | select(test("^p[0-9a-f]+$"))'
-  }
+stop() {
+  echo "Stopped collecting $child. Inspect hc get $child and herdr-app ls." >&2
+  exit 1
+}
+trap stop ERR
+core_snapshot() {
+  local owner
+  "$hc" ls --all | "$jq" -e --arg id "$child" '
+    .terminals | type=="array" and all(.[]; .parent!=$id)' >/dev/null || return 1
+  owner=$("$hc" get "$parent" | "$jq" -er --arg p "$parent" '
+    select(.address==$p and .state=="live") | .labels["herdr.tab"] |
+    strings | select(test("^tb[0-9a-f]+$"))') || return 1
+  "$hc" get "$child" | "$jq" -ec --arg p "$parent" --arg id "$child" --arg owner "$owner" '
+    select(.address==$id and .parent==$p and .labels["hybrid.owner"]==$p and
+      .labels["hybrid.mode"]=="worker" and .die_with_parent==true and
+      (.labels["herdr.pinned"]|not) and .reported==true and .turn>0 and
+      .first_message.sent!=false) |
+    {state,tab:.labels["herdr.tab"],turn,status:.status.state,status_ms,owner:$owner}'
+}
+
+worker_pane() {
+  "$app" ls | "$jq" -er --arg tab "$tab" --arg child "$child" --arg owner "$owner" --arg parent "$parent" '
+    [.spaces[].tabs[]] |
+    select(any(.[]; .id==$owner and any(.terminals[]; .terminal==$parent))) |
+    [.[] | select(any(.terminals[]; .terminal==$child))] |
+    select(length==1) | .[0] |
+    select(.id==$tab and .active==false and [.terminals[].terminal]==[$child]) |
+    .terminals[0].pane | strings | select(test("^p[0-9a-f]+$"))'
+}
+
+snapshot=$(core_snapshot)
+turn=$("$jq" -er .turn <<<"$snapshot")
+state=$("$jq" -er .state <<<"$snapshot")
+owner=$("$jq" -er .owner <<<"$snapshot")
+if [[ $state == live ]]; then
+  tab=$("$jq" -er '
+    select(.status=="done" or .status=="idle") | .owner as $owner |
+    .tab | strings | select(test("^tb[0-9a-f]+$") and .!=$owner)' <<<"$snapshot")
   pane=$(worker_pane)
-  "$hc" get "$child" | "$jq" -e --argjson s "$snapshot" --arg id "$child" --arg parent "$parent" '
-    .address==$id and .parent==$parent and .state=="live" and (.status.state=="done" or .status.state=="idle") and
-    .turn==$s.turn and .reported and .labels["herdr.tab"]==$s.tab and (.labels["herdr.pinned"]|not)' >/dev/null
-  current=$(worker_pane)
-  [[ "$current" == "$pane" ]]
+  current_pane=$(worker_pane)
+  [[ "$current_pane" == "$pane" ]] || stop
+  current=$(core_snapshot)
+  [[ "$current" == "$snapshot" ]] || stop
   "$app" do pane.close --pane "$pane"
+elif [[ $state != finished ]]; then
+  stop
 fi
-"$app" ls | "$jq" -e --arg id "$child" 'all(.spaces[].tabs[].terminals[]; .terminal!=$id)' >/dev/null
-"$hc" get "$child" | "$jq" -e --arg id "$child" --arg p "$parent" '
-  .state=="finished" and .address==$id and .parent==$p and .labels["hybrid.owner"]==$p and .labels["hybrid.mode"]=="worker"' >/dev/null
+
+# Core can observe pane closure after the desktop acknowledges it.
+finished=false
+for delay in 0 0.05 0.1 0.2 0.4; do
+  if [[ $delay != 0 ]]; then sleep "$delay"; fi
+  current=$(core_snapshot)
+  if "$jq" -e --argjson turn "$turn" '.state=="finished" and .turn==$turn' <<<"$current" >/dev/null; then
+    finished=true
+    break
+  fi
+  [[ $state == live && $("$jq" -r .state <<<"$current") == live ]] || break
+done
+[[ $finished == true ]] || stop
+"$app" ls | "$jq" -e --arg id "$child" --arg owner "$owner" --arg parent "$parent" '
+  [.spaces[].tabs[]] |
+  any(.[]; .id==$owner and any(.terminals[]; .terminal==$parent)) and
+  all(.[].terminals[]; .terminal!=$id)' >/dev/null
+latest=$(core_snapshot)
+[[ "$latest" == "$current" ]] || stop
 "$hc" rm "$child"
-"$hc" ls --all | "$jq" -e --arg id "$child" 'all(.terminals[]; .address!=$id)' >/dev/null
+"$hc" ls --all | "$jq" -e --arg id "$child" '.terminals | select(type=="array") |
+  all(.[]; .address!=$id)' >/dev/null
 echo "Collected $child"

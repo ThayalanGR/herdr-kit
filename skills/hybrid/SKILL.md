@@ -38,15 +38,15 @@ hc-visible "$child" "$repo" codex-implementer "Hybrid folder: $D. Read brief.md,
 hc wait --children all
 ```
 
-Pick the lightest capable template and effort. Store the returned address, space and tab. Every delegated agent gets a visible tab. The launcher opens the verified child in a tab and restores focus while Herdr waits for agent readiness. A visible tab alone does not confirm delivery. Wait for the launcher to finish and check its exit status. If it reports trouble inspect `hc get`, `hc read` and `herdr-app ls` before retrying. Never start a duplicate or auto-accept a startup dialog. For user takeover, use `hc-visible --handoff NAME DIRECTORY "task"`. It defaults to `codex-lead`. Pass a lighter template explicitly if it clearly fits. Tell the user where to find the tab.
+Pick the lightest capable template and effort. Wait for launcher success and record the child address, workspace and tab. The launcher restores focus if it still owns the selection, then verifies delivery and tab placement. On failure inspect the same child with `hc get`, `hc read` and `herdr-app ls`. Leave startup prompts for the operator. For user takeover, use `hc-visible --handoff NAME DIRECTORY "task"`. It defaults to `codex-lead` and survives the parent's exit. Tell the user where to find the tab.
 
 Report meaningful milestones. One wait per tool call. A message can arrive before done. Inspect reports and verify the result file and notes. Keep working on independent tasks while helpers run.
 
 ## Closing a delegated tab
 
-Every lead owns cleanup of its own workers. Check `hc-sweep` before returning. After accepting a report and saving the evidence, run `hc-sweep --collect tNN` for that recorded address and verify it disappears. Collect leaves first. The guard checks the caller and child IDs, ownership labels, lifetime, state, report, turn, focus, pin, descendants and sole pane. It closes the verified pane by ID and removes only its finished core record. A worker still finishing needs `hc wait tNN` first.
+Every lead owns cleanup of its own workers. Check `hc-sweep` before returning. After accepting the worker's written report and saving the evidence, run `hc-sweep --collect tNN` for that recorded address. Collect leaves first. Core's `reported` flag tracks agent status. A worker still finishing needs `hc wait tNN` first.
 
-Protect handoffs, pinned or active work, blocked or unreported workers and unrelated sessions. A failed guard requires inspection. Never fall back to a bare close, a force kill or a global sweep. Report anything retained and why.
+Protect handoffs, pinned or active work, blocked or unreported workers and unrelated sessions. If Core has yet to mark a closed pane's terminal finished, inspect the same address and retry guarded collection once it finishes. Report anything retained and why.
 
 ## As the child
 

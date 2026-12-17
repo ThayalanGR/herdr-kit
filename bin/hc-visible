@@ -7,6 +7,7 @@ hc="$(command -v hc)"
 app="$(command -v herdr-app)"
 jq="$(command -v jq)"
 parent=${HC_TERMINAL_ID:?Run inside a Herdr terminal}
+[[ $parent =~ ^t[0-9a-z]+$ ]] || { echo 'Run inside a local Herdr terminal.' >&2; exit 2; }
 mode=worker
 allow_agents=false
 lifetime=(--bg)
@@ -57,7 +58,7 @@ fi
 reply=$(mktemp "${TMPDIR:-/tmp}/hc-visible.XXXXXXXXXX")
 trap 'unlink "$reply"' EXIT
 token=${reply##*/}
-"$hc" run --json "${lifetime[@]}" --label "hybrid.owner=$parent" --label "hybrid.mode=$mode" \
+"$hc" run --json "${lifetime[@]}" --parent "$parent" --label "hybrid.owner=$parent" --label "hybrid.mode=$mode" \
   --label "hybrid.launch=$token" --name "$name" --cwd "$folder" "$role" "$task" >"$reply" &
 launcher=$!
 id=
@@ -84,7 +85,11 @@ if [[ -z $id ]]; then
   exit 1
 fi
 echo "Started $name ($id) under $parent" >&2
-trap 'echo "Inspect hc get $id and hc read $id before retrying. Do not start another copy." >&2' ERR
+stop() {
+  echo "Inspect hc get $id and hc read $id before retrying. Do not start another copy." >&2
+  exit 1
+}
+trap stop ERR
 # Selection commands can return before the new frame is visible.
 await_selection() {
   local field=$1 expected=$2 delay
@@ -96,19 +101,34 @@ await_selection() {
   done
   return 1
 }
-restore_space() {
-  if [[ "$original" != "$space" ]] && "$app" status | "$jq" -e --arg s "$space" --arg t "$previous" \
-    '.space==$s and .tab==$t' >/dev/null; then
-    "$app" do space.select --id "$original" >/dev/null
-    await_selection space "$original"
+focus_matches() {
+  "$app" status | "$jq" -e --arg s "$1" --arg t "$2" '.space==$s and .tab==$t' >/dev/null
+}
+restore_focus() {
+  if [[ -n $tab && "$previous" != "$tab" ]] && focus_matches "$space" "$tab"; then
+    "$app" do tab.select --id "$previous" >/dev/null || return 1
+    await_selection tab "$previous" || return 1
   fi
+  if [[ "$original" != "$space" ]] && focus_matches "$space" "$previous"; then
+    "$app" do space.select --id "$original" >/dev/null || return 1
+    await_selection space "$original" || return 1
+  fi
+}
+cleanup() {
+  local status=$?
+  if [[ $restore == true ]] && ! restore_focus; then
+    echo "Could not restore focus after opening $id." >&2
+    status=1
+  fi
+  unlink "$reply"
+  exit "$status"
 }
 attach_tab() {
   local delay opened
   # Core can report the child a frame before the desktop learns about it.
   for delay in 0 0.1 0.2 0.4 0.8 1.6; do
     if [[ $delay != 0 ]]; then sleep "$delay"; fi
-    [[ $("$app" status | "$jq" -er .space) == "$space" ]] || return 1
+    focus_matches "$space" "$previous" || return 1
     if opened=$("$app" do terminal.keep --terminal "$id" --place tab); then
       "$jq" -er '.tab | select(length>0)' <<<"$opened"
       return
@@ -120,39 +140,51 @@ attach_tab() {
   echo "$opened" >&2
   return 1
 }
+attached_tab() {
+  "$app" ls | "$jq" -ec --arg id "$id" --arg tab "$tab" --arg parent "$parent" '
+    [.spaces[] as $s | $s.tabs[] | select(.id==$tab and [.terminals[].terminal]==[$id]) |
+      {space:$s.name,tab:.name,terminal:$id,space_id:$s.id,
+        has_parent:any($s.tabs[].terminals[]; .terminal==$parent)}] |
+    select(length==1) | .[0]'
+}
+restore=false
+tab=
+trap cleanup EXIT
 for attempt in 1 2; do
   target=$(parent_space)
   space=$("$jq" -er .id <<<"$target")
   previous=$("$jq" -er .tab <<<"$target")
-  original=$("$app" status | "$jq" -er .space)
-  if [[ "$original" != "$space" ]]; then
+  focus=$("$app" status | "$jq" -ec 'select((.space|type)=="string" and (.tab|type)=="string")')
+  original=$("$jq" -r .space <<<"$focus")
+  restore=true
+  if [[ "$original" == "$space" ]]; then
+    previous=$("$jq" -r .tab <<<"$focus")
+  else
     "$app" do space.select --id "$space" >/dev/null
     await_selection space "$space"
   fi
   if ! tab=$(attach_tab); then
-    restore_space
     echo "Could not attach $id. Inspect hc read $id before retrying." >&2
     exit 1
   fi
   await_selection tab "$tab" || true
   # A concurrent space change can redirect terminal.keep. Only undo our own single-pane attachment.
-  attached=$("$app" ls | "$jq" -ec --arg id "$id" --arg tab "$tab" '
-    .spaces[] as $s | $s.tabs[] | select(.id==$tab and [.terminals[].terminal]==[$id]) |
-    {space:$s.name,tab:.name,terminal:$id,space_id:$s.id}')
-  if [[ $("$jq" -r .space_id <<<"$attached") != "$space" ]]; then
-    [[ $attempt == 1 ]]
+  attached=$(attached_tab)
+  attached_space=$("$jq" -er .space_id <<<"$attached")
+  if [[ "$attached_space" != "$space" ]]; then
+    [[ $attempt == 1 ]] || stop
     "$hc" get "$id" | "$jq" -e --arg token "$token" --arg tab "$tab" '
       .labels["hybrid.launch"]==$token and .labels["herdr.tab"]==$tab and (.labels["herdr.pinned"]|not)' >/dev/null
+    focus_matches "$attached_space" "$tab"
+    current=$(attached_tab)
+    [[ "$current" == "$attached" ]] || stop
     "$app" do terminal.park --terminal "$id" >/dev/null
+    tab=
     continue
   fi
-  if [[ "$previous" != "$tab" && $("$app" status | "$jq" -r .tab) == "$tab" ]]; then
-    "$app" do tab.select --id "$previous" >/dev/null
-    await_selection tab "$previous" || true
-  fi
-  restore_space
-  [[ $(parent_space | "$jq" -r .id) == "$space" ]]
-  "$jq" -c 'del(.space_id)' <<<"$attached"
+  restore_focus
+  restore=false
+  "$jq" -ec 'select(.has_parent) | del(.space_id,.has_parent)' <<<"$attached"
   break
 done
 if [[ ! -s $reply ]]; then
@@ -165,4 +197,8 @@ if ! "$jq" -e '.first_message.sent == true' "$reply" >/dev/null; then
   echo "Task delivery failed for $name ($id): $reason. Inspect hc read $id before retrying." >&2
   exit 1
 fi
-"$hc" get "$id" | "$jq" -ec --arg tab "$tab" 'select(.labels["herdr.tab"]==$tab and .keep==true and .state=="live" and .status.app!=null) | {parent,notify,status}'
+attached_tab | "$jq" -e --arg space "$space" '.space_id==$space and .has_parent' >/dev/null
+"$hc" get "$id" | "$jq" -ec --arg tab "$tab" --arg id "$id" --arg parent "$parent" --arg token "$token" '
+  select(.address==$id and .parent==$parent and .labels["hybrid.launch"]==$token and
+    .labels["herdr.tab"]==$tab and .keep==true and .state=="live" and .status.app!=null) |
+  {parent,notify,status}'
