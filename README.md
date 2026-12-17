@@ -38,7 +38,9 @@ Update checks and installs require a trusted release source. A plain install ski
 
 ## Working with selections
 
-In Notes, extend a selection across blocks with Shift and the arrow keys ↑ or ↓. Use ⌘B or ⌘I for bold or italic within a block. For precise mouse selection, right-click and choose **Select across blocks**. Select any part of the Markdown, then right-click **Insert into active agent** to paste it without submitting. Escape returns to formatted blocks.
+Drag across blocks or use Shift with ↑ or ↓. Right-click the selection and choose **Insert into active agent** to paste without submitting. Use ⌘B or ⌘I for bold or italic within a block.
+
+Right-click a note tab for **Pin**, **Rename file** and the same actions as the note menu. Filenames follow the heading until renamed. Press Return to save a filename, or clear it to follow the heading again. Shared paths use private per-note aliases so earlier links keep working after a rename.
 
 Select terminal output and right-click **Insert into active note**. Use Shift-right-click if the terminal program handles the mouse. Notes inserts at the last caret or appends when there is no caret. With a custom terminal menu use the selection button in Notes instead.
 

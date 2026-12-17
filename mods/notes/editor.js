@@ -62,6 +62,9 @@ function splitBlocks(body) {
 }
 
 const navigation = ["up","down","shift-up","shift-down","cmd-a","cmd-up","cmd-down","cmd-shift-up","cmd-shift-down"];
+const rangeKeys = ["cmd-c","cmd-x","backspace","delete","escape","left","right","shift-left","shift-right"].map(keystroke => ({
+  keystroke,context:"HerdrKitNoteSelection",action:"herdr_kit_selection_"+keystroke.replace(/-/g,"_")
+}));
 const formatKeys = ["cmd-b","cmd-i"];
 const listKeys = ["tab","shift-tab"].map(keystroke => ({
   keystroke,context:"HerdrKitNoteList",action:keystroke === "tab" ? "herdr_kit_indent" : "herdr_kit_outdent"
@@ -71,7 +74,7 @@ const completion = {keystroke:"tab", action:"herdr_kit_notes_accept", context:"H
 
 export default class Editor {
   static bindKeys(cx) {
-    cx.bind_keys([completion,...listKeys,...navigation.concat(formatKeys).map(binding)]);
+    cx.bind_keys([completion,...listKeys,...rangeKeys,...navigation.concat(formatKeys).map(binding)]);
   }
 
   constructor(bodyString, callbacks) {
@@ -83,21 +86,49 @@ export default class Editor {
     this.body = bodyString;
     this.active = this.blocks[0];
     this.editing = !this.active.text;
-    this.input = TextareaState.new({ value: this.active.text.slice(prefixOf(this.active.text).length) });
-    this.input.set_auto_grow(1, 80);
     this.scroll = ScrollHandle.new();
     this.undo = [];
     this.redo = [];
     this.menuIndex = 0;
     this.formatScroll = ScrollHandle.new();
-    this.input.on("focus", () => { this.inputFocused = true; });
-    this.input.on("blur", (_,cx) => { this.inputFocused = false; this.dismiss(); cx.notify(); });
-    this.input.on("change", (_event, cx) => this.inputChanged(cx));
-    this.input.on("paste_other", (_event, cx) => this.importImage("clipboard", cx));
   }
 
+  get input() { return this.active.input; }
+
   block(text) {
-    return { id: this.id + "-" + ++this.nextBlock, text };
+    const input = TextareaState.new({value:text.slice(prefixOf(text).length)});
+    const block = {id:this.id + "-" + ++this.nextBlock,text,input};
+    input.set_auto_grow(1,80);
+    input.on("focus", (_,cx) => {
+      if (this.released) return;
+      if (this.active !== block) {
+        this.dismiss();
+        this.clearRange();
+        this.active = block;
+        this.column = this.contextMenu = null;
+        this.menuIndex = 0;
+      }
+      this.positioned = this.editing = this.inputFocused = true;
+      cx?.notify();
+    });
+    input.on("blur", (_,cx) => {
+      if (this.released || this.active !== block) return;
+      this.inputFocused = false;
+      this.dismiss();
+      cx.notify();
+    });
+    input.on("change", (_,cx) => { if (this.active === block) this.inputChanged(cx); });
+    input.on("paste_other", (_,cx) => this.importImage("clipboard",cx,block));
+    return block;
+  }
+
+  resetBlocks(body) {
+    this.dismiss();
+    const old = this.blocks;
+    this.range = null;
+    this.blocks = splitBlocks(body).map(text => this.block(text));
+    this.active = this.blocks[0];
+    for (const block of old) block.input.release();
   }
 
   resume(cx) {
@@ -128,15 +159,33 @@ export default class Editor {
     return start;
   }
 
-  selectRange(anchor, head, cx) {
+  bounds() {
+    if (!this.range) return this.input.selected_range();
+    const {anchor,head} = this.range;
+    return {start:Math.min(anchor,head),end:Math.max(anchor,head)};
+  }
+
+  clearRange() {
+    if (!this.range) return;
+    this.range = null;
+    for (const block of this.blocks) {
+      const end = block.input.selected_range().end;
+      block.input.set_selected_range({start:end,end});
+    }
+  }
+
+  selectRange(anchor,head,cx) {
     this.dismiss();
     this.contextMenu = null;
     this.range = {anchor,head};
-    this.editing = true;
-    this.syncing = true;
-    this.input.set_value(this.body);
-    this.input.set_selected_range({start:Math.min(anchor,head),end:Math.max(anchor,head)});
-    this.syncing = false;
+    const {start,end} = this.bounds();
+    let offset = 0;
+    for (const block of this.blocks) {
+      const left = offset + prefixOf(block.text).length;
+      const clamp = pos => Math.min(block.input.value().length,Math.max(0,pos-left));
+      block.input.set_selected_range({start:clamp(start),end:clamp(end)});
+      offset += block.text.length + 1;
+    }
     this.focus();
     cx.notify();
   }
@@ -152,14 +201,14 @@ export default class Editor {
 
   replaceRange(value, caret, cx) {
     const previous = this.snapshot();
-    this.blocks = splitBlocks(value).map(text => this.block(text));
+    this.resetBlocks(value);
     this.atOffset(caret,cx);
     this.commit(cx,previous);
   }
 
   vertical(chord,cx) {
     const up = chord.endsWith("up"), extend = chord.includes("shift");
-    const {start,end} = this.input.selected_range();
+    const {start,end} = this.bounds();
     const base = this.range ? 0 : this.offset() + prefixOf(this.active.text).length;
     const reversed = this.range?.head === start && this.range?.anchor === end;
     const anchor = base + (reversed ? end : start);
@@ -182,7 +231,7 @@ export default class Editor {
   }
 
   capture(text,cx) {
-    if (this.range) this.atOffset(this.input.selected_range().end,cx);
+    if (this.range) this.atOffset(this.range.head,cx);
     const append = !this.positioned;
     if (append) this.resume(cx);
     this.dismiss();
@@ -193,6 +242,7 @@ export default class Editor {
   }
 
   selection() {
+    if (this.range) return this.body.slice(this.bounds().start,this.bounds().end);
     const { start, end } = this.input.selected_range();
     return this.input.value().slice(start, end).replace(ghost,"");
   }
@@ -200,7 +250,7 @@ export default class Editor {
   release() {
     this.dismiss();
     this.released = true;
-    this.input.release();
+    for (const block of this.blocks) block.input.release();
     this.scroll.release();
     this.formatScroll.release();
   }
@@ -214,7 +264,7 @@ export default class Editor {
 
   insert(text, cx) {
     if (this.range) {
-      const {start,end} = this.input.selected_range();
+      const {start,end} = this.bounds();
       return this.replaceRange(this.body.slice(0,start)+text+this.body.slice(end),start+text.length,cx);
     }
     const { start, end } = this.sourceRange();
@@ -231,18 +281,20 @@ export default class Editor {
 
   activate(block, offset, cx, selectionEnd = offset) {
     this.dismiss();
-    this.range = this.column = this.contextMenu = null;
+    this.clearRange();
+    this.column = this.contextMenu = null;
     this.active = block;
     this.editing = true;
     this.menuIndex = 0;
     this.syncing = true;
     const prefix = prefixOf(block.text);
-    this.input.set_value(block.text.slice(prefix.length));
+    const value = block.text.slice(prefix.length);
+    if (this.input.value() !== value) this.input.set_value(value);
     const clamp = i => Math.max(0, Math.min(i,block.text.length) - prefix.length);
     this.input.set_selected_range({ start:clamp(offset), end:clamp(selectionEnd) });
     this.syncing = false;
     this.focus();
-    this.scroll.scroll_to_item(this.blocks.indexOf(block));
+
     cx.notify();
   }
 
@@ -269,7 +321,7 @@ export default class Editor {
     const previous = from.pop();
     if (!previous) return;
     to.push(this.snapshot());
-    this.blocks = splitBlocks(previous.body).map(text => this.block(text));
+    this.resetBlocks(previous.body);
     const target = this.blocks[previous.index] ?? this.blocks[0];
     this.activate(target, previous.start, cx, previous.end);
     this.commit(cx);
@@ -288,7 +340,19 @@ export default class Editor {
   inputChanged(cx) {
     if (this.syncing) return;
     this.column = this.contextMenu = null;
-    if (this.range) return this.replaceRange(this.input.value(),this.input.selected_range().end,cx);
+    if (this.range) {
+      const old = this.active.text.slice(prefixOf(this.active.text).length);
+      const next = this.input.value();
+      const {start,end} = this.bounds();
+      const base = this.offset()+prefixOf(this.active.text).length;
+      const left = Math.max(0,Math.min(old.length,start-base));
+      const right = Math.max(left,Math.min(old.length,end-base));
+      const inserted = next.slice(left,Math.max(left,next.length-(old.length-right)));
+      this.syncing = true;
+      this.input.set_value(old);
+      this.syncing = false;
+      return this.insert(inserted,cx);
+    }
     const choice = this.choices()[this.menuIndex];
     this.dismiss();
     this.hideFormats = false;
@@ -511,8 +575,8 @@ export default class Editor {
   format(chord,cx) {
     this.dismiss();
     const mark = chord === "cmd-b" ? "**" : "*";
-    const value = this.input.value();
-    const {start,end} = this.input.selected_range();
+    const value = this.range ? this.body : this.input.value();
+    const {start,end} = this.bounds();
     const selected = value.slice(start,end);
     if (this.range && selected.includes("\n")) return;
     const remove = start >= mark.length && value.slice(start-mark.length,start) === mark &&
@@ -541,8 +605,25 @@ export default class Editor {
       cx.stop_propagation();
       return true;
     }
+    if (this.range && ["left","right","shift-left","shift-right"].includes(chord)) {
+      const right = chord.endsWith("right");
+      const {anchor,head} = this.range;
+      if (chord.startsWith("shift-")) {
+        let pos = Math.max(0,Math.min(this.body.length,head+(right ? 1 : -1)));
+        if (/[\uDC00-\uDFFF]/.test(this.body[pos] || "")) pos += right ? 1 : -1;
+        this.selectRange(anchor,pos,cx);
+      } else this.atOffset(right ? this.bounds().end : this.bounds().start,cx);
+      cx.stop_propagation();
+      return true;
+    }
+    if (this.range && ["cmd-c","cmd-x","backspace","delete"].includes(chord)) {
+      if (chord.startsWith("cmd-")) cx.write_to_clipboard(this.selection());
+      if (chord !== "cmd-c") this.insert("",cx);
+      cx.stop_propagation();
+      return true;
+    }
     if (this.range && chord === "escape") {
-      this.atOffset(this.input.selected_range().end,cx);
+      this.atOffset(this.range.head,cx);
       cx.stop_propagation();
       return true;
     }
@@ -616,8 +697,9 @@ export default class Editor {
       const above = this.blocks[index - 1];
       const offset = above.text.length;
       above.text += this.active.text;
-      this.blocks.splice(index, 1);
+      const [removed] = this.blocks.splice(index, 1);
       this.activate(above, offset, cx);
+      removed.input.release();
       this.commit(cx, previous);
     } else {
       return;
@@ -733,11 +815,7 @@ export default class Editor {
       }));
     if (text && dest) item("send","Insert into active agent",cx => this.callbacks.send(dest,text,cx));
     if (text) item("copy","Copy selection",cx => cx.write_to_clipboard(text));
-    if (!this.range) item("across","Select across blocks",cx => {
-      const {start,end} = this.sourceRange();
-      this.selectRange(this.offset()+start,this.offset()+end,cx);
-    });
-    else item("edit","Return to blocks",cx => this.atOffset(this.input.selected_range().end,cx));
+    item("all","Select all",cx => this.selectRange(0,this.body.length,cx));
     const trigger = div().w(1).h(1);
     return field.child(Popup.new(this.id+"-context",trigger).absolute()
       .left(point?.x || 0).top(point?.y || 0).anchor("top_left").content(menu));
@@ -752,8 +830,10 @@ export default class Editor {
         const anchor = this.active;
         for (const path of event.paths) this.importImage(path, cx, anchor);
       })
-      .children((this.range ? [this.active] : this.blocks).map(block => {
-        const display = this.range ? "" : block.text;
+      .children(this.blocks.map(block => {
+        const display = block.text;
+        const active = this.active === block;
+        const input = block.input;
         const indent = display.match(listPrefix)?.[1].length || 0;
         const level = display.match(heading)?.[1].length;
         const size = level ? [0,21,18,16][level] || 14 : 14;
@@ -761,28 +841,31 @@ export default class Editor {
         const style = el => el.text_size(size).line_height(height).when(Boolean(level), node => node.font_semibold());
         const row = style(v_flex().id(block.id).w_full().flex_shrink_0().py(1))
           .on_mouse_down("right",(event,cx) => {
-            if (block !== this.active || !this.editing) this.activate(block,block.text.length,cx);
+            if (!this.range && !active) input.focus();
             this.dismiss();
-            this.contextMenu = {text:this.selection(),dest:this.callbacks.destination?.(),point:event.local_position};
+            this.contextMenu = {block,text:this.selection(),dest:this.callbacks.destination?.(),point:event.local_position};
             cx.stop_propagation();
             cx.notify();
           })
           .on_mouse_down("left",() => {
+            this.clearRange();
             this.column = null;
             this.dragBlock = block;
           })
           .on_mouse_move((event,cx) => {
-            if (this.range || event.pressed_button !== "left" || !this.dragBlock || this.dragBlock === block) return;
+            if (event.pressed_button !== "left" || !this.dragBlock || this.dragBlock === block) return;
             const from = this.dragBlock;
-            this.dragBlock = null;
             const forward = this.offset(from) < this.offset(block);
-            const selected = from === this.active && this.editing ? this.sourceRange() : {start:0,end:from.text.length};
-            this.selectRange(this.offset(from)+(forward ? selected.start : selected.end),
-              this.offset(block)+(forward ? block.text.length : 0),cx);
+            const selected = from.input.selected_range();
+            const anchor = this.range?.anchor ?? this.offset(from)+prefixOf(from.text).length+
+              (forward ? selected.start : selected.end);
+            const head = this.offset(block)+(forward ? block.text.length : prefixOf(block.text).length);
+            if (this.range?.head !== head) this.selectRange(anchor,head,cx);
           })
           .when(Boolean(markerPrefix(display)), el => el.pl(Math.min(80,indent*9)))
           .when(/^#{1,6} /.test(display) && block !== this.blocks[0], el => el.pt(8));
-        if (!this.editing || block !== this.active) {
+        const rich = imageLine.test(display) || fenceStart.test(display) || /^(?:>|---$)|\[.+?\]\(|\[\[|\*\*.+?\*\*|`.+?`/.test(display);
+        if (rich && !(active && this.editing)) {
           return row.role("button").accessibility_label("Edit "+(block.text.slice(0,64) || "empty line"))
             .tab_stop(true).focus(s => s.bg(t.hover))
             .on_key_down((event,cx) => {
@@ -797,30 +880,35 @@ export default class Editor {
         row.key_context("HerdrKitNoteBody");
         for (const chord of navigation.concat(formatKeys)) row.on_action(binding(chord).action, (_,cx) => this.key(binding(chord),cx));
         const field = row.on_key_down((event, cx) => {
-          if (this.inputFocused && !["tab","shift-tab"].includes(event.keystroke)) this.key(event, cx);
+          if (this.active === block && this.inputFocused && !["tab","shift-tab"].includes(event.keystroke)) this.key(event, cx);
         })
           .relative()
           .when(!this.body, el => el.child(div().absolute().left(1).top(1).text_color(t.dim).child("Start writing or type / for blocks")))
           .child(h_flex().w_full().min_w(0).items_start().gap(6)
-            .when(!this.hint && Boolean(markerPrefix(display)), el => {
+            .when(Boolean(active && this.range), el => {
+              el.id(block.id+"-selection-keys").key_context("HerdrKitNoteSelection");
+              for (const key of rangeKeys) el.on_action(key.action, (_,cx) => this.key(key,cx));
+              return el;
+            })
+            .when(!(active && (this.hint || this.range)) && Boolean(markerPrefix(display)), el => {
               el.id(block.id+"-list").key_context("HerdrKitNoteList");
               for (const key of listKeys) el.on_action(key.action, (_,cx) => {
                 if (!this.key(key,cx)) window.focus_prev();
               });
               return el;
             })
-            .when(Boolean(this.hint), el => el.id(block.id+"-completion").key_context(completion.context)
+            .when(Boolean(active && this.hint), el => el.id(block.id+"-completion").key_context(completion.context)
               .on_action(completion.action, (_,cx) => {
                 if (this.hint) this.key(completion,cx);
               }))
             .when(Boolean(markerPrefix(display)), el => el.child(this.marker(block,t)))
-            .child(style(Textarea.new(this.input)).accessibility_label("Note body").flex_1().min_w(0).text_color(t.foreground)
+            .child(style(Textarea.new(input)).accessibility_label("Note body").flex_1().min_w(0).text_color(t.foreground)
               .token(token => div().text_color(t.dim).text_size(size).line_height(height).truncate()
                 .max_w(Math.max(24,token.available_width)).child(token.token.label))
               .on_token_click((_,cx) => this.key({keystroke:"tab"},cx))))
-          .when(Boolean(this.warning), el => el.child(div().text_size(11).text_color(t.dim).child(this.warning)));
-        if (this.contextMenu) return this.selectionMenu(t,field);
-        if (!choices.length) return field;
+          .when(Boolean(active && this.warning), el => el.child(div().absolute().bottom(0).right(0).text_size(11).text_color(t.dim).child(this.warning)));
+        if (this.contextMenu?.block === block) return this.selectionMenu(t,field);
+        if (!active || !choices.length) return field;
         const menu = v_flex().id(block.id+"-formats").role("list_box").accessibility_label("Block formats").w(216).max_h(286).p(5).gap(2)
           .overflow_y_scrollbar().track_scroll(this.formatScroll).rounded(9).shadow_lg()
           .bg(t.popover).border_1().border_color(t.border)

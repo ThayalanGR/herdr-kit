@@ -31,6 +31,26 @@ class NotePrivacyTest(unittest.TestCase):
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         return path
 
+    def test_filename_aliases_keep_existing_paths_and_title(self):
+        note = dict(id="alias", title="Work / plans", body="first", tags="", folder="",
+                    archived=False, trashed=0, pinned=False, revision=None)
+        saved = self.call("save", "--file", self.stage(note))
+        ref = json.dumps({"id": "alias"})
+        first = Path(self.call("path", ref)["path"])
+        self.assertEqual(first.name, "Work - plans.md")
+        saved.update(filename="Weekly", body="revised")
+        after = self.call("save", "--file", self.stage(saved))
+        second = Path(self.call("path", ref)["path"])
+        self.assertEqual(second.name, "Weekly.md")
+        self.assertEqual(first.read_text(), second.read_text())
+        self.assertIn("# Work / plans\n\nrevised", first.read_text())
+        self.assertEqual(self.call("list")[0]["filename"], "Weekly")
+        self.assertEqual(Path(self.call("export", ref)["path"]).name, "Weekly.md")
+        self.assertIn("invalid filename", self.call("save", "--file", self.stage(dict(after,filename="../bad")),fail=True))
+        self.call("save", "--file", self.stage(dict(after,trashed=int(time.time()*1000))))
+        self.call("purge", ref)
+        self.assertFalse(first.parent.exists())
+
     def test_large_note_round_trip_and_legacy_read(self):
         body = "A note with 🍎 and accents é\n" * 42000
         note = dict(id="large", title="Private draft", body=body, tags="", folder="",

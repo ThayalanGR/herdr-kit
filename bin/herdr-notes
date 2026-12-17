@@ -114,7 +114,12 @@ def save(payload, path, current, now):
     if not 0 <= payload["trashed"] <= now:
         raise NotesError("invalid trashed timestamp")
     note = {field: payload[field] for field in FIELDS}
-    if current and all(current[field] == note[field] for field in FIELDS):
+    name = payload.get("filename", current.get("filename", "") if current else "")
+    if not isinstance(name, str) or re.search(r"[/\\:\x00-\x1f]", name) or len(name.encode()) > 240:
+        raise NotesError("invalid filename")
+    if name:
+        note["filename"] = name
+    if current and current.get("filename", "") == name and all(current[field] == note[field] for field in FIELDS):
         return current
     if current and any(current[field] != note[field] for field in ("title", "body")):
         entry = {key: current[key] for key in ("title", "body", "updated", "revision")}
@@ -129,7 +134,43 @@ def asset_dir(note_id):
     return NOTES / "assets" / note_id
 
 
+def filename(note):
+    name = note.get("filename") or note["title"]
+    name = re.sub(r"[/\\:\x00-\x1f]", "-", name).strip(" .")
+    name = re.sub(r"(?i)\.md$", "", name).encode()[:240].decode(errors="ignore").rstrip(" .")
+    return (name or "Untitled") + ".md"
+
+
+def shared_path(note, path):
+    # Per-note aliases survive atomic saves and keep earlier shared names valid.
+    root = STORE / "files"
+    directory = root / path.stem
+    for folder in (root, directory, directory / "assets"):
+        folder.mkdir(mode=0o700, exist_ok=True)
+        private_directory(folder)
+    link = directory / filename(note)
+    for alias, target in ((link, path), (directory / "assets" / path.stem, asset_dir(path.stem))):
+        if alias.is_symlink() and os.readlink(alias) == str(target):
+            continue
+        alias.symlink_to(target)
+    return {"path": str(link)}
+
+
 def remove_note(path):
+    aliases = STORE / "files" / path.stem
+    if aliases.exists():
+        private_directory(aliases.parent)
+        private_directory(aliases)
+        if (aliases / "assets").exists():
+            private_directory(aliases / "assets")
+            attachment = aliases / "assets" / path.stem
+            if attachment.is_symlink():
+                attachment.unlink()
+            (aliases / "assets").rmdir()
+        for entry in aliases.iterdir():
+            if entry.is_symlink():
+                entry.unlink()
+        aliases.rmdir()
     assets = asset_dir(path.stem)
     if assets.exists():
         shutil.rmtree(assets)
@@ -143,7 +184,7 @@ def publish(note, directory, snapshot):
     with tempfile.TemporaryDirectory(dir=directory) as staging:
         bundle = Path(staging) / name
         bundle.mkdir()
-        path = bundle / f"{note['id']}.md"
+        path = bundle / filename(note)
         assets = asset_dir(note["id"])
         body = note["body"].replace(f"{assets}/", f"assets/{note['id']}/")
         atomic_write(path, markdown({**note, "body": body}).encode("utf-8"))
@@ -237,6 +278,8 @@ def run(action, payload):
                 for entry in read_history(path, current["revision"])]
     if action == "duplicate":
         return duplicate(current, payload.get("newId"), now)
+    if action == "path":
+        return shared_path(current, path)
     if action == "snapshot":
         return publish(current, STORE / "snapshots", snapshot=True)
     if action == "export":
@@ -347,7 +390,7 @@ def main():
         discard_request(request_path(args[1]))
         return
     if not 1 <= len(args) <= 3 or args[0] not in (
-        "list", "save", "history", "snapshot", "export", "purge", "image", "duplicate", "complete", "suggest",
+        "list", "save", "history", "path", "snapshot", "export", "purge", "image", "duplicate", "complete", "suggest",
     ):
         raise NotesError("usage: herdr-notes ACTION [JSON_payload | --file PATH]")
     action = args[0]

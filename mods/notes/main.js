@@ -1,11 +1,12 @@
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex, v_flex, Button, Input, InputState, ScrollHandle, Popover } from "gpui-base";
+import { h_flex, v_flex, Button, Input, InputState, ScrollHandle, Popover, Popup } from "gpui-base";
 import { exec, readTextFile, writeTextFile, home, theme, run, checking, nextCommand, focused, spaces, terminals, terminalRows, layout } from "herdr";
 import Editor from "./editor.js";
 
 const APPLE_SUGGESTIONS = true;
 const icon = name => svg(name === "trash" ? "mods/notes/trash.svg" : `mods/workspace-chrome/${name}.svg`).size(14).flex_none();
 const title = n => n.title.trim() || "Untitled";
+const fileLabel = n => n.filename || title(n).replace(/[/\\:\x00-\x1f]/g,"-").replace(/\.md$/i,"") || "Untitled";
 const read = (key, fallback) => JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
 const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const cleanPath = raw => (raw || "").split("/").map(s => s.trim()).filter(Boolean).join("/");
@@ -60,7 +61,9 @@ function button(id, label, action, symbol, active = false) {
 }
 
 function selectionText(address) {
-  const f = address ? terminals().find(t => t.address === address) : focused();
+  const current = focused();
+  const target = terminals().find(t => t.address === address);
+  const f = target?.selection ? target : current?.terminal === address ? current : null;
   const terminal = address || f?.terminal;
   if (!terminal || !f?.selection) return "";
   const [a,b] = [f.selection.start, f.selection.end].sort((x,y) => x.row-y.row || x.col-y.col);
@@ -132,8 +135,9 @@ export default class Notes extends View {
   }
 
   destination() {
-    const dest = focused()?.terminal;
-    return dest && terminals().some(t => t.address === dest && t.program?.agent) ? dest : null;
+    const f = focused();
+    const dest = f?.terminal;
+    return dest && (f.agent === dest || terminals().some(t => t.address === dest && t.program?.agent)) ? dest : null;
   }
 
   send(dest,text,cx) {
@@ -175,7 +179,7 @@ export default class Notes extends View {
         for (const draft of Object.values(this.drafts)) {
           const prior = this.notes.find(n => n.id === draft.id);
           if (prior && prior.revision !== draft.revision) {
-            if (["title","body","folder","tags","pinned","archived","trashed"].every(k => prior[k] === draft[k])) continue;
+            if (["title","filename","body","folder","tags","pinned","archived","trashed"].every(k => prior[k] === draft[k])) continue;
             draft.id = uid();
             draft.title += " (recovered)";
             draft.revision = null;
@@ -360,11 +364,10 @@ export default class Notes extends View {
     this.search.focus();
   }
 
-  share(kind,cx) {
-    const note = this.note;
+  share(kind,cx,note = this.note) {
     this.task(cx, async cx => {
       await this.save(note);
-      const path = kind === "snapshot" || kind === "export" ? (await request(kind,{id:note.id})).path : note.path;
+      const path = kind === "markdown" ? null : (await request(kind === "reference" ? "path" : kind,{id:note.id})).path;
       const text = kind === "markdown" ? "# " + title(note) + "\n\n" + note.body :
         kind === "path" || kind === "export" ? path : "Read this note and its referenced images for context:\n" + path;
       cx.write_to_clipboard(text);
@@ -785,11 +788,31 @@ export default class Notes extends View {
       .child(div().text_size(11).text_color(t.dim).child("Tab accepts · Esc dismisses · ⌘Z undoes"));
   }
 
-  menu(t) {
-    const n = this.note;
+  renameFile(n,cx) {
+    this.renameInput?.release?.();
+    const field = this.renameInput = this.field(fileLabel(n),"Use note title",() => {});
+    this.renaming = n.id;
+    field.on("submit",(_,cx) => {
+      if (this.renaming !== n.id || this.renameInput !== field) return;
+      const name = field.value().trim().replace(/\.md$/i,"").replace(/^[. ]+|[. ]+$/g,"");
+      if (/[/\\:\x00-\x1f]/.test(name) || encodeURIComponent(name).replace(/%../g,"x").length > 240) {
+        this.error = "Choose a shorter filename without slashes or colons.";
+      } else {
+        this.renaming = null;
+        this.edit(n,{filename:name},cx);
+      }
+      cx.notify();
+    });
+    field.on("blur",(_,cx) => { if (this.renameInput === field) this.renaming = null; cx.notify(); });
+    cx.timer.after(0,() => { if (this.renaming === n.id) field.focus(); });
+  }
+
+  fileMenu(t,n) {
     const items = [
       [n.pinned ? "Unpin" : "Pin",cx => this.edit(n,{pinned:!n.pinned},cx)],
+      ["Rename file",cx => this.renameFile(n,cx)],
       ["Find and replace", () => {
+        if (this.note !== n) this.open(n);
         this.page = "find";
         this.find = this.field("", "Find in note", () => {});
         this.replacement = this.field("", "Replace with", () => {});
@@ -804,18 +827,30 @@ export default class Notes extends View {
         if (this.note === n && !this.page) this.open(copy);
       })],
       ["Version history", cx => this.task(cx, async () => {
+        if (this.note !== n) this.open(n);
         await this.save(n);
         this.history = await request("history",{id:n.id});
         if (this.note === n && !this.page) this.page = "history";
       })],
-      ["Copy file path",cx => this.share("path",cx)],
-      ["Copy Markdown",cx => this.share("markdown",cx)],
-      ["Copy snapshot link",cx => this.share("snapshot",cx)],
-      ["Export to Downloads",cx => this.share("export",cx)],
-      [n.archived ? "Unarchive" : "Archive",cx => { this.edit(n,{archived:!n.archived},cx); this.browse(); }],
+      ["Copy file path",cx => this.share("path",cx,n)],
+      ["Copy Markdown",cx => this.share("markdown",cx,n)],
+      ["Copy snapshot link",cx => this.share("snapshot",cx,n)],
+      ["Export to Downloads",cx => this.share("export",cx,n)],
+      [n.archived ? "Unarchive" : "Archive",cx => { this.edit(n,{archived:!n.archived},cx); if (this.note === n) this.browse(); }],
       ["Move to Trash",cx => this.trash(n,cx)],
     ];
-    const symbols = [n.pinned ? "pin-off" : "pin","search","layers","clock","folder","file-text","square-pen","server","archive","trash"];
+    const symbols = [n.pinned ? "pin-off" : "pin","square-pen","search","layers","clock","folder","file-text","square-pen","server","archive","trash"];
+    return v_flex().id("note-menu").role("dialog").accessibility_label("Note options")
+      .track_focus(this.popupFocus).w(228).max_h(398).overflow_y_scrollbar().gap(3)
+      .p(7).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.foreground)
+      .on_mouse_down_out((_,cx) => { if (this.menuOpen === "tab-"+n.id) this.menuOpen = false; cx.notify(); })
+      .children(items.map(([label,fn],i) => this.menuItem(t,"action-"+i,label,cx => {
+        this.menuOpen = false;
+        fn(cx);
+      },symbols[i]).when(i === 5 || i === 9,el => el.mt(4).border_t(1).border_color(t.border))));
+  }
+
+  menu(t) {
     return Popover.new("note-options").anchor("top_right").open(this.menuOpen === "note")
       .when(this.menuOpen === "note",el => el.track_focus(this.popupFocus))
       .on_open_change((open,cx) => { if (open || this.menuOpen === "note") this.menuOpen = open ? "note" : false; this.settingsOpen = false; this.editor?.dismiss(); cx.notify(); })
@@ -830,13 +865,7 @@ export default class Notes extends View {
         }).h(26).w(26).items_center().justify_center().rounded(6)
         .accessibility_label("Note options").tooltip("Note options").cursor_pointer()
         .text_color(t.muted).hover(s => s.bg(t.hover)).child("•••"))
-      .content(this.menuOpen !== "note" ? div() : v_flex().id("note-menu").role("dialog").accessibility_label("Note options")
-      .track_focus(this.popupFocus).w(228).max_h(398).overflow_y_scrollbar().gap(3)
-      .p(7).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.foreground)
-      .children(items.map(([label,fn],i) => this.menuItem(t,"action-"+i,label,cx => {
-        this.menuOpen = false;
-        fn(cx);
-      },symbols[i]).when(i === 4 || i === 8,el => el.mt(4).border_t(1).border_color(t.border)))));
+      .content(this.menuOpen === "note" ? this.fileMenu(t,this.note) : div());
   }
 
   content(t) {
@@ -855,17 +884,29 @@ export default class Notes extends View {
     const body = v_flex().flex_1().min_h(0).gap(8);
     if (tabs.length) body.child(h_flex().id("note-tabs").h(29).flex_none().gap(4).overflow_x_scroll().track_scroll(this.tabScroll)
       .on_size_change((_,cx) => { this.tabScroll.scroll_to_item(this.tabs.indexOf(n.id)); cx.notify(); })
-      .children(tabs.map((item,i) => h_flex().id("slot-"+item.id).flex_none().items_center().rounded(6)
+      .children(tabs.map((item,i) => {
+        const key = "tab-"+item.id;
+        const name = fileLabel(item);
+        const slot = h_flex().id("slot-"+item.id).flex_none().items_center().rounded(6)
         .when(n === item, el => el.bg(t.hover))
         .when(i <= this.tabs.indexOf(n.id), el => el.on_size_change((_,cx) => {
           this.tabScroll.scroll_to_item(this.tabs.indexOf(n.id)); cx.notify();
         }))
-        .child(button("tab-pin-"+item.id,(item.pinned ? "Unpin " : "Pin ")+title(item),cx =>
-          this.edit(item,{pinned:!item.pinned},cx),"pin",item.pinned).w(22).px(4))
-        .child(button("tab-"+item.id,title(item).length > 20 ? title(item).slice(0,13)+"…"+title(item).slice(-6) : title(item),() => this.open(item),null,n === item).tooltip(title(item)).accessibility_label(title(item)+(item === n ? ", current note" : "")))
+        .on_mouse_down("right",(_,cx) => {
+          this.menuOpen = key;
+          this.settingsOpen = false;
+          this.editor?.dismiss();
+          cx.stop_propagation();
+          cx.notify();
+        })
+        .child(this.renaming === item.id ? Input.new(this.renameInput).w(156).h(25).px(5).accessibility_label("File name") :
+          button(key,name.length > 20 ? name.slice(0,13)+"…"+name.slice(-6) : name,() => this.open(item),null,n === item)
+            .tooltip(name+(item.pinned ? " · Pinned" : "")).accessibility_label(name+(item === n ? ", current note" : "")))
         .child(Button.new("close-"+item.id).tab_stop(true).focus(s => s.bg(t.selected)).size(24).flex().items_center().justify_center().cursor_pointer()
           .accessibility_label("Close "+title(item)).tooltip("Close tab").text_color(t.dim).hover(s => s.text_color(t.foreground))
-          .on_click((_,cx) => { this.closeTab(item.id); cx.notify(); }).child(svg("mods/pane/close.svg").size(12))))));
+          .on_click((_,cx) => { this.closeTab(item.id); cx.notify(); }).child(svg("mods/pane/close.svg").size(12)));
+        return this.menuOpen === key ? Popup.new(key+"-options",slot).flex_none().anchor("top_left").content(this.fileMenu(t,item)) : slot;
+      })));
     if (this.page === "find") {
       const term = this.find.value();
       const count = term ? n.body.split(term).length-1 : 0;
@@ -939,7 +980,8 @@ export default class Notes extends View {
       }
       if (e.key === "escape") {
         cx.stop_propagation();
-        if (this.settingsOpen) this.settingsOpen = false;
+        if (this.renaming) this.renaming = null;
+        else if (this.settingsOpen) this.settingsOpen = false;
         else if (this.menuOpen) this.menuOpen = false;
         else if (this.confirm) this.confirm = null;
         else if (browsing && this.search.value()) this.search.set_value("");
@@ -962,7 +1004,11 @@ export default class Notes extends View {
     if (!this.page && this.destination()) footer.child(button("insert","← Insert to active agent",cx => {
       const selected = this.editor.selection();
       if (!selected && this.drafts[n.id]) { this.error = "Wait for save before inserting."; return; }
-      this.send(dest,selected || "Read this note and its referenced images for context:\n"+n.path,cx);
+      if (selected) this.send(dest,selected,cx);
+      else this.task(cx,async cx => {
+        const {path} = await request("path",{id:n.id});
+        if (this.note === n) this.send(dest,"Read this note and its referenced images for context:\n"+path,cx);
+      });
     }));
     footer.child(button("copy",this.message === "Copied" ? "Copied" : "Copy link",cx => this.share("reference",cx),null,true));
     if (!this.page && focused()?.selection) root.child(h_flex().flex_none().child(

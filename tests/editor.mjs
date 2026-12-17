@@ -109,9 +109,9 @@ test("renders editor controls and moves the caret between blocks at their edges"
   const editor = new Editor("Intro\n- first\n# Next",{change() {}});
   const original = editor.render(theme());
   assert.equal(original.props.flex_1.length,0);
-  find(original,node => node.props.accessibility_label === "Edit - first").props.on_key_down(key("enter"),cx);
+  editor.activate(editor.blocks[1],7,cx);
   assert.deepEqual(editor.input.selected_range(),{start:5,end:5});
-  const field = find(editor.render(theme()),node => typeof node.props.on_key_down === "function" &&
+  const field = find(editor.render(theme()),node => node.props.id === editor.active.id &&
     find(node,child => child.kind === "Textarea"));
   field.props.on_key_down(key("right"),cx);
   assert.equal(editor.active.text,"# Next");
@@ -447,4 +447,66 @@ test("format shortcuts keep list markers out of the selected span", () => {
   assert.equal(e.body,"- one");
   e.key(key("cmd-i"),cx);
   assert.equal(e.body,"- *one*");
+});
+
+test("native fields keep their own caret on focus and never scroll a clicked row", () => {
+  const e = new Editor("# Title\n- first\n- second",{change(){}});
+  e.scroll.scroll_to_item = () => assert.fail("unexpected scroll");
+  const fields = e.blocks.map(block => find(find(e.render(theme()),n => n.props.id === block.id),n => n.kind === "Textarea").props.id);
+  assert.equal(new Set(fields).size,3);
+  for (const i of [2,0,1,2]) {
+    fields[i].set_selected_range({start:2,end:2});
+    fields[i].focus();
+    assert.equal(e.input,fields[i]);
+    assert.equal(e.input.selected_range().start,2);
+    assert.equal(find(find(e.render(theme()),n=>n.props.id===e.active.id),n=>n.kind==="Textarea").props.id,fields[i]);
+  }
+});
+
+test("cross-block selection leaves headings, checkboxes and separate native fields mounted", () => {
+  const e = new Editor("# Title\n- [ ] first\n- second",{change(){}});
+  e.selectRange(3,24,cx);
+  const tree = e.render(theme());
+  assert.ok(find(tree,n=>n.kind==="Checkbox"));
+  for (const b of e.blocks) {
+    const field = find(find(tree,n=>n.props.id===b.id),n=>n.kind==="Textarea");
+    assert.equal(field.props.id.value(),b.text.split(" ").at(-1));
+  }
+  e.key(key("escape"),cx);
+  assert.equal(e.body,"# Title\n- [ ] first\n- second");
+});
+
+test("right-click on a background tab pins that file without changing notes", () => {
+  const n = notesView();
+  n.ready=true;
+  n.popupFocus={};
+  n.notes=["a","b"].map(id=>({id,title:id,body:"body",folder:"",tags:"",pinned:false}));
+  for(const note of n.notes) n.open(note);
+  const tabs = n.content(theme());
+  assert.equal(find(tabs,node=>node.props.id==="notes-tab-pin-a"),undefined);
+  const tab = find(tabs,node=>node.props.id==="slot-a");
+  tab.props.on_mouse_down[1]({},cx);
+  const menu = n.content(theme());
+  assert.ok(find(menu,node=>node.props.accessibility_label==="Rename file"));
+  find(menu,node=>node.props.accessibility_label==="Pin").props.on_click({},cx);
+  assert.equal(n.note.id,"b");
+  assert.equal(n.notes[0].pinned,true);
+  assert.equal(n.notes[1].pinned,false);
+});
+
+test("drag through several list rows and adjust the last character in place", () => {
+  const e = new Editor("start\n- one\n- two",{change(){}});
+  e.activate(e.active,2,cx);
+  const row = index => find(e.render(theme()),node=>node.props.id===e.blocks[index].id);
+  row(0).props.leftDown({},cx);
+  row(1).props.on_mouse_move({pressed_button:"left"},cx);
+  row(2).props.on_mouse_move({pressed_button:"left"},cx);
+  assert.equal(e.selection(),"art\n- one\n- two");
+  e.key(key("shift-left"),cx);
+  assert.equal(e.selection(),"art\n- one\n- tw");
+  let copied;
+  e.key(key("cmd-c"),{...cx,write_to_clipboard:text=>{copied=text;}});
+  assert.equal(copied,e.selection());
+  assert.equal(e.blocks.length,3);
+  assert.equal(e.input.value(),"start");
 });

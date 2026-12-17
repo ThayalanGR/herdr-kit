@@ -54,6 +54,8 @@ class KitTest(unittest.TestCase):
         menu = self.app / "mods/notes-menu/main.js"
         self.assertEqual(json.loads(layout.read_text())["terminal_menu"], "notes-menu")
         self.assertIn("Insert into active note", menu.read_text())
+        self.assertNotIn("term?.selection", menu.read_text())
+        self.assertIn("p.target?.terminal", menu.read_text())
         self.assertEqual(stock.read_text(), original)
         self.call(KIT, "uninstall")
         self.assertFalse(menu.exists())

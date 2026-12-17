@@ -89,8 +89,8 @@ def notes_menu():
     return text.replace(signature, """function items(p, git) {
   const list = stockItems(p, git);
   if (p?.tab !== "pane") return list;
-  const term = terminals().find(t => t.address === p.target?.terminal);
-  if (term?.selection) list.unshift(["Insert into active note", "sheet-tabs-notes.capture-" + term.address, {}]);
+  const address = p.target?.terminal;
+  if (address) list.unshift(["Insert into active note", "sheet-tabs-notes.capture-" + address, {}]);
   return list;
 }
 
@@ -217,7 +217,7 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         target.mkdir()
         if generated:
             (target / "main.js").write_text(generated)
-            (target / "mod.json").write_bytes(encode({"place":"none"}))
+            (target / "mod.json").write_bytes(encode({"place":"none","overlay":{"width":252,"height":306}}))
         else:
             for p in (source / "mods" / name).iterdir():
                 if p.suffix in (".json", ".js", ".svg"):
