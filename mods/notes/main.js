@@ -95,6 +95,7 @@ export default class Notes extends View {
     this.page = "";
     this.filter = "Notes";
     if (checking()) return;
+    Editor.bindKeys(cx);
     this.focusHandle = cx.focus_handle();
     this.popupFocus = cx.focus_handle();
     this.search = this.field("", "Search notes, tags or folders", () => { this.confirm = null; this.listScroll.scroll_to_item(0); });
@@ -885,8 +886,9 @@ export default class Notes extends View {
     const dest = focused()?.terminal;
     root.on_key_down((e,cx) => {
       if (e.keystroke === "tab" || e.keystroke === "shift-tab") {
-        if (!this.page && !this.menuOpen && !this.settingsOpen && this.editor?.inputFocused &&
-            this.editor.key(e,cx)) return;
+        const editor = this.editor;
+        if (!this.page && !this.menuOpen && !this.settingsOpen && editor &&
+            (editor.inputFocused || (editor.hint && editor.inputFocused !== false)) && editor.key(e,cx)) return;
         if (e.keystroke === "tab") window.focus_next();
         else window.focus_prev();
         cx.stop_propagation();

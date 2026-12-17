@@ -293,8 +293,23 @@ test("Notes routes Tab to a visible completion before moving focus", t => {
   notes.content = () => editor.render(theme());
   editor.focus();
   editor.showHint(" tests", editor.callbacks.context());
+  const bindings = [];
+  const init = new Notes();
+  init.load = () => {};
+  init.init({}, {...cx,focus_handle:()=>({}),spawn(){},bind_keys:keys=>bindings.push(...keys)});
   const dispatch = chord => {
     const tree = notes.render();
+    // GPUI resolves actions before bubbling raw key events.
+    const wrapper = find(tree,node => node.props.key_context && find(node,child => child.kind === "Textarea"));
+    const binding = bindings.find(b => b.keystroke === chord && b.context === wrapper?.props.key_context);
+    if (editor.hint && chord === "tab") {
+      assert.ok(binding,"Missing scoped Tab binding");
+      const [name,handle] = wrapper.props.on_action;
+      assert.equal(name,binding.action);
+      handle({action:name},cx);
+      return;
+    }
+    assert.equal(binding,undefined);
     const field = find(tree,node => node !== tree && typeof node.props.on_key_down === "function" &&
       find(node,child => child.kind === "Textarea"));
     field.props.on_key_down(key(chord),cx);
@@ -318,6 +333,10 @@ test("Notes routes Tab to a visible completion before moving focus", t => {
   dispatch("shift-tab");
   assert.equal(editor.body,"- Run tests");
   assert.deepEqual(moves,["next","prev"]);
+  editor.inputFocused = undefined;
+  editor.showHint(" again",editor.callbacks.context());
+  notes.render().props.on_key_down(key("tab"),cx);
+  assert.equal(editor.body,"- Run tests again");
   editor.inputFocused = false;
   dispatch("tab");
   assert.deepEqual(moves,["next","prev","next"]);

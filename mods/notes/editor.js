@@ -55,7 +55,13 @@ function splitBlocks(body) {
   return blocks;
 }
 
+const completion = {keystroke:"tab", action:"herdr_kit_notes_accept", context:"HerdrKitNotesCompletion"};
+
 export default class Editor {
+  static bindKeys(cx) {
+    cx.bind_keys([completion]);
+  }
+
   constructor(bodyString, callbacks) {
     this.callbacks = callbacks;
     this.id = "notes-editor-" + ++nextEditor;
@@ -579,13 +585,17 @@ export default class Editor {
             }).cursor_pointer().on_click((_event, cx) => this.activate(block, block.text.length, cx))
             .child(this.readBlock(block, t));
         }
-        // The pane owns Tab so completion, list indentation and focus traversal run only once.
+        // GPUI handles focus traversal before raw Tab events reach the pane.
         const field = row.on_key_down((event, cx) => {
           if (this.inputFocused && !["tab","shift-tab"].includes(event.keystroke)) this.key(event, cx);
         })
           .relative()
           .when(!this.body, el => el.child(div().absolute().left(1).top(1).text_color(t.dim).child("Start writing or type / for blocks")))
           .child(h_flex().w_full().min_w(0).items_start().gap(6)
+            .when(Boolean(this.hint), el => el.id(block.id+"-completion").key_context(completion.context)
+              .on_action(completion.action, (_,cx) => {
+                if (this.hint) this.key(completion,cx);
+              }))
             .when(Boolean(markerPrefix(block.text)), el => el.child(this.marker(block,t)))
             .child(Textarea.new(this.input).accessibility_label("Note body").tab_stop(true).flex_1().min_w(0).text_size(14).line_height("22px").text_color(t.foreground)
               .token(token => div().text_color(t.dim).text_size(14).line_height("22px").truncate()
