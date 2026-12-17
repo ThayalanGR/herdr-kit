@@ -26,6 +26,10 @@ kit="$test_home/.local/bin/herdr-kit"
 mkdir -p "$app/layouts" "$app/mods/sheet-tabs" "$(dirname "$config")" "$(dirname "$kit")" "$scratch/tmp"
 ln -s "$herdr_app" "$(dirname "$kit")/herdr-app"
 
+# Enable both renderers without access to provider accounts.
+for tool in claude codex jq; do
+  ln -s /usr/bin/false "$(dirname "$kit")/$tool"
+done
 stock_assets=(layouts/main.json mods/sheet-tabs/{sidebar.js,foot-left.svg,foot-right.svg})
 for asset in "${stock_assets[@]}"; do
   [[ -f "$stock/$asset" ]] || fail "Missing stock asset $asset in $stock."
@@ -35,7 +39,7 @@ for asset in "${stock_assets[@]}"; do
 done
 printf '%s\n' '{"global":{"cmd-t":"tab.new"}}' > "$app/keys.json"
 printf '%s\n' '{"zoom":1}' > "$app/settings.json"
-printf '%s\n' '{"apple_suggestions":false,"claude_usage":false,"codex_usage":false,"hybrid":false,"bridge":false,"tab_titles":false,"updates":false}' > "$config"
+printf '%s\n' '{"apple_suggestions":false,"claude_usage":true,"codex_usage":true,"hybrid":false,"bridge":false,"tab_titles":false,"updates":false}' > "$config"
 cp "$config" "$scratch/config.json"
 
 isolated() {
@@ -52,7 +56,12 @@ echo "Installing and checking idempotence"
 isolated ./install.command
 [[ -x "$kit" && -s "$app/mods/notes/main.js" ]] || fail "Install did not deploy Notes and the CLI."
 [[ -s "$app/mods/kit-settings/mod.json" ]] || fail "Install did not deploy Kit Settings."
+[[ -s "$app/mods/usage-bar/popup.js" ]] || fail "Missing shared popup helper."
 cp "$data/state.json" "$scratch/installed.json"
+isolated "$kit" doctor | grep 'Compatibility OK'
+printf '%s\n' '// simulate an upstream tab change' > "$app/mods/sheet-tabs/main.js"
+isolated "$kit" doctor 2>&1 | grep 'sheet-tabs/main.js'
+rm "$app/mods/sheet-tabs/main.js"
 reinstall=$(isolated "$kit" install)
 [[ "$reinstall" == *"Already current."* ]] || fail "$reinstall"
 cmp "$data/state.json" "$scratch/installed.json"

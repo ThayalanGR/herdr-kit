@@ -12,18 +12,19 @@ export default class UsageBar extends View {
 
   render() {
     const t = theme();
-    const width = Math.max(0, Math.floor((this.width ?? 0) / (settings().zoom || 1)) - 6);
-    // Let either provider use space its neighbour doesn't need.
-    const half = Math.floor(width / 2);
+    const width = Math.max(0, Math.floor((this.width ?? 0) / (settings().zoom || 1)));
+    const gap = width >= 54 ? 6 : 0;
+    const room = width - gap;
+    const half = Math.floor(room / 2);
     const [claude, codex] = this.providers;
-    const split = Math.min(claude.fullWidth ?? half, half) + Math.max(0, half - (codex.fullWidth ?? half));
-    return h_flex().id("usage-bar").size_full().min_w(0).items_center().gap(6)
+    const split = Math.min(claude.fullWidth ?? half, half) + Math.max(0, room - half - (codex.fullWidth ?? room - half));
+    return h_flex().id("usage-bar").size_full().min_w(0).items_center().gap(gap).overflow_hidden()
       .on_size_change(({ width }, cx) => {
         if (width === this.width) return;
         this.width = width;
         cx.notify();
       })
       .child(claude.segment(t, split))
-      .child(codex.segment(t, width - split));
+      .child(codex.segment(t, room - split));
   }
 }

@@ -4,6 +4,7 @@ import argparse
 import base64
 from contextlib import redirect_stdout
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -82,17 +83,24 @@ def layout(cfg):
     nodes = {}
 
     def visit(node):
+        require(node["id"] not in nodes, f"Duplicate stock layout id: {node['id']}")
         nodes[node["id"]] = node
         for child in node.get("children", []):
             visit(child)
 
     visit(base)
+    required = ["work-bottom"] + (["sheet", "tabs"] if cfg["notes"] else [])
+    for name in required:
+        require(name in nodes, f"Missing stock layout node: {name}")
+    for name in required:
+        if name != "tabs":
+            require(isinstance(nodes[name].get("children"), list), f"Invalid stock layout node: {name}")
     parts = read(ROOT / "layout.json")
     base["title"] = "Herdr Kit"
     if cfg["toasts"]:
         base["toast"] = "toast-top"
     if cfg["notes"]:
-        require("notes" not in nodes and nodes["tabs"]["content"]["mod"] == "sheet-tabs",
+        require("notes" not in nodes and (nodes["tabs"].get("content") or {}).get("mod") == "sheet-tabs",
                 "Incompatible stock tabs or existing notes node")
         nodes["tabs"]["content"]["mod"] = "sheet-tabs-notes"
         nodes["sheet"]["children"].append(parts["notes"])
@@ -111,6 +119,45 @@ def layout(cfg):
     nodes["work-bottom"].clear()
     nodes["work-bottom"].update(status)
     return base
+
+
+def host_snapshot(cfg, app):
+    paths = ["layouts/main.json"]
+    if cfg["notes"]:
+        paths += ["mods/sheet-tabs/" + name for name in
+                  ("main.js", "sidebar.js", "foot-left.svg", "foot-right.svg", "mod.json")]
+    if cfg["toasts"]:
+        paths += ["mods/toast/main.js", "mods/toast/mod.json"]
+    return {"herdr-app": run(app, "--version"),
+            **{name: hashlib.sha256((APP / name).read_bytes()).hexdigest()
+               if (APP / name).is_file() else None for name in paths}}
+
+
+def compatibility(old, scheduled=False):
+    app = shutil.which("herdr-app")
+    require(app, "Add herdr-app to PATH")
+    cfg = old["features"]
+    host = host_snapshot(cfg, app)
+    previous = old.get("host", {})
+    if scheduled and previous == host:
+        return
+    changed = [name for name, value in host.items() if previous.get(name) != value]
+    if previous and changed:
+        print("Herdr changed:", ", ".join(changed), "— review tab and toast behavior.", file=sys.stderr)
+    if layout(cfg) != read(APP / "layouts/herdr-kit.json"):
+        print("Stock layout differs. Review herdr-kit plan before reinstalling.", file=sys.stderr)
+    # Validate only the installed snapshot, excluding unrelated files in mod directories.
+    with tempfile.TemporaryDirectory() as tmp:
+        for filename, record in old["files"].items():
+            path = Path(filename)
+            if path.parent.parent == APP / "mods":
+                target = Path(tmp) / path.parent.name / path.name
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(base64.b64decode(record["value"][0]))
+        mods = sorted(Path(tmp).iterdir())
+        for mod in mods:
+            run(app, "check", mod)
+    print("Compatibility OK:", host["herdr-app"], len(mods), "mods loaded")
 
 
 def service(label, command, periodic=False):
@@ -147,6 +194,8 @@ def build(cfg, stage, app):
                 shutil.copyfile(p, target / p.name)
         for icon in icons:
             shutil.copyfile(ROOT / "mods/claude-limits" / icon, target / icon)
+        if name in ("claude-limits", "codex-limits", "keep-awake"):
+            shutil.copyfile(ROOT / "mods/usage-bar/popup.js", target / "popup.js")
         if name == "usage-bar":
             for provider in ("claude-limits", "codex-limits"):
                 shutil.copyfile(ROOT / "mods" / provider / "main.js", target / (provider + ".js"))
@@ -388,10 +437,11 @@ def install(old, args, changes=None):
     print("Enabled", ", ".join(k for k, value in cfg.items() if value is True))
     app = shutil.which("herdr-app")
     require(app, "Install Herdr and add herdr-app to PATH")
-    print(run(app, "--version"))
+    host = host_snapshot(cfg, app)
+    print(host["herdr-app"])
     with tempfile.TemporaryDirectory() as tmp:
         files, fields = build(cfg, Path(tmp), app)
-        new = {"version": VERSION, "features": cfg, "config": desired,
+        new = {"version": VERSION, "host": host, "features": cfg, "config": desired,
                "files": {str(p): {"value": pack(*v)} for p, v in files.items()},
                "fields": {str(p): {k: {"value": v} for k, v in d.items()} for p, d in fields.items()}}
         transition(old, new, args.action == "plan", args.adopt, settings=settings)
@@ -407,6 +457,12 @@ def update(old, check):
     require(old, "Install first")
     if not check and os.environ.get("HERDR_KIT_SCHEDULED") and (not options()["updates"] or (DATA / "paused").exists()):
         return
+    if not check and os.environ.get("HERDR_KIT_SCHEDULED"):
+        try:
+            compatibility(old, scheduled=True)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            # A newer Kit release may repair a host incompatibility.
+            print(f"Compatibility check failed. Run herdr-kit doctor. {exc}", file=sys.stderr)
     origin = (CONFIG.parent / "origin").read_text().strip()
     signer = CONFIG.parent / "allowed_signers"
     require(signer.is_file(), "Missing trusted signer")
@@ -593,6 +649,7 @@ def main():
                     print(label, "loaded" if not status.returncode else "unloaded")
             if old:
                 transition(old, json.loads(json.dumps(old)), preview=True)
+                compatibility(old)
             return
         if args.action == "install":
             return install(old, args, {"updates": True} if args.ota else None)

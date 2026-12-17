@@ -60,6 +60,45 @@ class KitTest(unittest.TestCase):
             finally:
                 bundle.parent.chmod(0o700)
 
+    def test_host_upgrade(self):
+        self.call(KIT, "install")
+        state = self.home / ".local/share/herdr-kit/state.json"
+        before = state.read_bytes()
+        self.assertIn("Compatibility OK", self.call(KIT, "doctor"))
+        stock = self.app / "mods/sheet-tabs/main.js"
+        stock.write_text("// new upstream tabs")
+        self.assertIn("sheet-tabs/main.js", self.call(KIT, "doctor"))
+        launcher = self.bin / "herdr-app"
+        launcher.write_text('#!/bin/sh\n[ "$1" != check ] || exit 1\n')
+        self.assertIn("check", self.call(KIT, "doctor", fail=True))
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_scheduled_host_check(self):
+        self.call(KIT, "install")
+        self.cfg.write_text('{"updates":true}')
+        self.env["HERDR_KIT_SCHEDULED"] = "1"
+        (self.cfg.parent / "origin").write_text(str(self.home / "offline"))
+        (self.cfg.parent / "allowed_signers").touch()
+        launcher = self.bin / "herdr-app"
+        launcher.write_text('#!/bin/sh\n[ "$1" != check ] || exit 1\n')
+        self.env["GIT_ALLOW_PROTOCOL"] = "file"
+        self.assertNotIn("Compatibility check failed", self.call(KIT, "update", fail=True))
+        (self.app / "mods/toast").mkdir()
+        (self.app / "mods/toast/main.js").write_text("// changed")
+        result = self.call(KIT, "update", fail=True)
+        self.assertIn("Compatibility check failed", result)
+        self.assertIn("ls-remote", result)
+        (self.home / ".local/share/herdr-kit/paused").touch()
+        self.assertEqual(self.call(KIT, "update"), "")
+
+    def test_incompatible_layout(self):
+        self.call(KIT, "install")
+        original = self.layout.read_bytes()
+        stock = self.app / "layouts/main.json"
+        stock.write_text(stock.read_text().replace("work-bottom", "new-footer"))
+        self.assertIn("work-bottom", self.call(KIT, "doctor", fail=True))
+        self.assertEqual(self.layout.read_bytes(), original)
+
     def test_settings_shortcut(self):
         for mask in range(8):
             with self.subTest(mask=mask):

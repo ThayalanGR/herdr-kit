@@ -1,8 +1,9 @@
 // Codex plan usage: a status-bar segment, and (opened as an overlay) a details card.
 // The bar polls every five minutes. Refresh bypasses a fresh cache.
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { exec, theme, props, shared, setShared, openOverlay, closeOverlay, window, checking, settings } from "herdr";
+import { Button, h_flex, v_flex } from "gpui-base";
+import { exec, theme, props, shared, setShared, closeOverlay, window as appWindow, checking, settings } from "herdr";
+import { openFooterPopup } from "./popup.js";
 
 const KEY = "codex-limits";
 const ICON = (name) => `mods/codex-limits/${name}.svg`;
@@ -12,7 +13,10 @@ const POPUP = { width: 330, height: 272 };
 const SPAN = { session: 5 * 3600, weekly: 7 * 86400 };
 
 function fetchUsage(cx, self, refresh = false) {
-  if (self.loading) return;
+  const key = KEY + ".loading";
+  if (Number(sessionStorage.getItem(key)) > Date.now()) return;
+  const deadline = String(Date.now() + 21000);
+  sessionStorage.setItem(key, deadline);
   self.loading = true;
   cx.notify();
   cx.spawn(async (cx) => {
@@ -23,7 +27,9 @@ function fetchUsage(cx, self, refresh = false) {
     }
     catch { u = { error: "usage unavailable" }; }
     self.loading = false;
-    setShared(KEY, u);
+    if (sessionStorage.getItem(key) !== deadline) return;
+    sessionStorage.removeItem(key);
+    if (JSON.stringify(shared(KEY)) !== JSON.stringify(u)) setShared(KEY, u);
     cx.notify();
   });
 }
@@ -93,12 +99,17 @@ export default class CodexLimits extends View {
     this.popup = Boolean(props()?.overlay);
     this.loading = false;
     if (checking()) return;
-    if (!this.popup) {
-      cx.timer.every(300000, (cx) => { if (window()?.visible !== false) fetchUsage(cx, this); });
-      fetchUsage(cx, this);
+    if (this.popup) {
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      if (!shared(KEY)) fetchUsage(cx, this);
+    } else {
+      cx.timer.every(300000, (cx) => { if (appWindow()?.visible !== false) fetchUsage(cx, this); });
+      if (appWindow()?.visible !== false) fetchUsage(cx, this);
     }
-    // Countdowns tick by the minute; skip redraws while the window is hidden.
-    cx.timer.every(60000, (cx) => { if (window()?.visible !== false) cx.notify(); });
+    cx.timer.every(60000, (cx) => {
+      if (appWindow()?.visible !== false && limitsOf(shared(KEY) ?? {}).some(l => l.reset)) cx.notify();
+    });
   }
 
   render() {
@@ -106,7 +117,7 @@ export default class CodexLimits extends View {
   }
 
   refreshButton(t, size) {
-    return h_flex().id("codex-limits-refresh").size(size + 8).flex_none().items_center().justify_center().rounded(6)
+    return Button.new("codex-limits-refresh").tab_stop(!this.loading).disabled(this.loading).flex().focus(s => s.bg(t.selected)).size(size + 8).flex_none().items_center().justify_center().rounded(6)
       .accessibility_label("Refresh Codex usage")
       .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Refresh usage")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => fetchUsage(cx, this, true))
@@ -117,30 +128,29 @@ export default class CodexLimits extends View {
     const u = shared(KEY);
     const zoom = settings().zoom || 1;
     const width = available ?? (this.footerWidth ?? 0) / zoom;
+    const controls = 25;
     const refresh = width >= 64;
-    const controls = 36;
     const room = width - (refresh ? controls : 0);
     const wrap = (pill) => h_flex().id(KEY + "-footer").min_w(0).items_center().gap(5)
-      .when(available != null, el => el.flex_none().max_w(width).h_full())
+      .when(available != null, el => el.flex_none().max_w(width).h_full().overflow_hidden())
       .when(available == null, el => el.size_full()
         .on_size_change(({ width }, cx) => {
           if (width === this.footerWidth) return;
           this.footerWidth = width;
           cx.notify();
         }))
-      .when(refresh, (el) => el.child(div().w(1).h(14).flex_none().mr(3).bg(t.muted)))
-      .child(h_flex().flex_initial().min_w(0).overflow_hidden().child(pill))
+      .when(width >= 14, (el) => el.child(h_flex().flex_initial().min_w(0).overflow_hidden().child(pill)))
       .when(refresh, (el) => el.child(this.refreshButton(t, 12)));
-    const open = () => openOverlay({ mod: KEY, kind: "popup", ...POPUP });
-    const pill = h_flex().id("codex-limits").h(24).flex_none().whitespace_nowrap().px(5).gap(7).items_center().rounded(6)
+    const open = () => openFooterPopup(KEY, POPUP);
+    const pill = Button.new("codex-limits").tab_stop(true).flex().focus(s => s.bg(t.selected)).h(24).flex_none().whitespace_nowrap().px(width < 24 ? 0 : 5).gap(7).items_center().rounded(6)
       .text_size(11.5).text_color(t.muted).accessibility_label("Codex plan usage")
       .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(open)
       .child(image(BRAND).size(14).flex_none());
     if (!u || (u.error && !u.limits)) {
       this.fullWidth = undefined;
       const message = u?.error ?? "Loading…";
-      return wrap(pill.tooltip(`Codex usage: ${message}`)
-        .when(width >= 164, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(message))));
+      return wrap(pill.accessibility_label(message).tooltip(`Codex usage: ${message}`)
+        .when(room >= 140, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(message))));
     }
 
     const list = limitsOf(u), b = bindingOf(list);
@@ -149,7 +159,7 @@ export default class CodexLimits extends View {
       ...list.map((l) => `${l.label}: ${pct(l.pct)} used, ${pct(Math.max(0, 100 - l.pct))} left · ${l.over ? "has reset, refreshing" : l.reset ? `resets ${clock(l.reset, l.group !== "session")} (in ${left(l.reset)})` : "reset unavailable"}`),
       ...(cs ? [`${creditTitle(c)}: ${creditLabel(c)}${c.limit == null ? "" : " used"}`] : []),
       ...(u.stale ? [`Showing cached numbers: ${u.stale}`] : []),
-      "Click for details",
+      "Open for details",
     ].join("\n");
 
     const windows = [
@@ -169,20 +179,22 @@ export default class CodexLimits extends View {
     if (cs) modes.push("timers");
     if (windows.some(([, l]) => !l.over && l.reset != null)) modes.push("meters");
     modes.push("compact", "percent", "primary", "icon");
-    const mode = room < 60 ? "icon" : modes.find((name) => name === "icon" || (this.required[name] ?? 0) <= room);
+    const mode = room < 28 ? "icon" : modes.find((name) => name === "icon" || (this.required[name] ?? 0) <= room);
     const shown = mode === "icon" ? [] : mode === "primary" ? [primary].filter(Boolean) : windows;
     const showLabel = mode === "full" || mode === "timers" || mode === "meters";
     const showMeter = showLabel || mode === "compact";
     const showReset = mode === "full" || mode === "timers";
-    pill.id(KEY + "-" + mode).on_size_change(({ width }, cx) => {
+    const measurements = this.required;
+    pill.id(KEY + "-" + mode + "-" + signature).on_size_change(({ width }, cx) => {
+      if (this.required !== measurements) return;
       const needed = Math.ceil(width / zoom);
-      if (this.required[mode] === needed) return;
-      this.required[mode] = needed;
+      if (measurements[mode] === needed) return;
+      measurements[mode] = needed;
       if (available != null && mode === "full" && this.fullWidth !== needed + controls) {
         this.fullWidth = needed + controls;
         cx.notify();
       }
-      if (mode !== "icon" && needed > room) cx.notify();
+      else if (mode !== "icon" && needed > room) cx.notify();
     });
     const group = ([name, l]) => {
       const col = l.over ? t.dim : tone(t, l.pct, l.severity, u.stale);
@@ -194,7 +206,7 @@ export default class CodexLimits extends View {
         .when(showReset && !l.over && l.reset != null, (el) => el.child(div().text_color(t.dim).child(left(l.reset))));
     };
     const ctone = !cs ? null : c.reached ? t.blocked : cs.hot ? t.ansi3 : null;
-    const seg = pill.tooltip(tip)
+    const seg = pill.accessibility_label(tip).tooltip(tip)
       .children(shown.map(group))
       .when(Boolean(u.stale) && mode !== "icon", (el) => el.child(div().text_color(t.ansi3).child("stale")))
       .when(Boolean(cs) && mode === "full", (el) => el.child(h_flex().flex_none().gap(5).items_center().text_color(ctone ?? t.dim)
@@ -216,11 +228,11 @@ export default class CodexLimits extends View {
     return v_flex().gap(4).px(8).py(6).rounded(6).when(isB, (el) => el.bg(t.hover))
       .child(h_flex().gap(8).justify_between().items_center()
         .child(h_flex().gap(5).items_center().min_w(0)
-          .child(div().min_w(0).text_color(t.foreground).font_medium().truncate().child(l.label))
+          .child(div().min_w(0).text_color(t.foreground).font_medium().truncate().tooltip(l.label).child(l.label))
           .when(isB, (el) => el.child(div().flex_none().px(4).rounded(3).text_size(9.5).font_medium().bg(ACCENT).text_color(t.accent_foreground).child("binding"))))
         .child(div().flex_none().text_color(col ?? t.foreground).font_semibold().child(`${pct(Math.max(0, 100 - l.pct))} left`)))
       .child(meter(t, col ?? ACCENT, l.pct, "100%", 4, l.pace))
-      .child(h_flex().gap(8).justify_between().text_size(11).text_color(t.dim)
+      .child(h_flex().gap(8).flex_wrap().justify_between().text_size(11).text_color(t.dim)
         .child(div().min_w(0).truncate().child(`${pct(l.pct)} used` + (reserve == null ? "" : reserve >= 0 ? ` · ${pct(reserve)} reserve` : ` · ${pct(-reserve)} over pace`)))
         .child(div().flex_none().child(!l.reset ? "" : l.over ? `reset ${clock(l.reset, false)}` : `↻ ${clock(l.reset, l.group !== "session")} · ${left(l.reset)}`)))
       .when(Boolean(l.share), (el) => el.child(div().text_size(11).text_color(t.dim)
@@ -244,16 +256,18 @@ export default class CodexLimits extends View {
   card(t) {
     const u = shared(KEY) ?? {};
     const list = u.error && !u.limits ? [] : limitsOf(u), b = list.length ? bindingOf(list) : null;
-    return v_flex().size_full().p(10).gap(8).text_size(12).bg(t.popover)
+    return v_flex().id(KEY + "-card").role("dialog").accessibility_label("Codex plan usage")
+      .when(Boolean(this.handle), el => el.track_focus(this.handle))
+      .size_full().min_h(0).p(10).gap(8).text_size(12).bg(t.popover)
       .child(h_flex().flex_none().justify_between().items_center().px(2)
         .child(h_flex().gap(6).items_center().child(image(BRAND).size(14).flex_none())
           .child(div().font_semibold().text_size(13).text_color(t.foreground).child("Codex plan usage")))
-        .child(div().id("codex-limits-close").size(20).flex_none().flex().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
+        .child(Button.new("codex-limits-close").tab_stop(true).tooltip("Close").accessibility_label("Close Codex usage").focus(s => s.bg(t.selected)).size(20).flex_none().flex().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => closeOverlay(props().overlay))
           .child(svg("mods/workspace-chrome/x.svg").size(13))))
-      .when(Boolean(u.error), (el) => el.child(div().px(4).text_color(t.blocked).child(u.error)))
-      .when(!u.error && !u.fetched, (el) => el.child(div().px(4).text_color(t.dim).child("Loading…")))
-      .child(v_flex().id("codex-limits-body").flex_1().min_h(0).gap(8).pr(4).overflow_y_scrollbar()
+      .child(v_flex().id(KEY + "-body").flex_1().min_h(0).gap(8).pr(4).overflow_y_scrollbar()
+        .when(Boolean(u.error), (el) => el.child(div().px(4).text_color(t.blocked).child(u.error)))
+        .when(!u.error && !u.fetched && !list.length, (el) => el.child(div().px(4).text_color(t.dim).child("Loading…")))
         .when(list.length > 0, (el) => el.child(v_flex().flex_none().gap(2)
           .child(div().px(2).pb(2).child(this.section(t, "Plan limits")))
           .children(list.map((l) => this.limitRow(t, u, l, b)))))
@@ -261,7 +275,7 @@ export default class CodexLimits extends View {
       .child(h_flex().flex_none().gap(8).justify_between().items_center().px(2).pt(6).pb(2).border_t(1).border_color(t.border).text_size(11)
         .child(div().flex_1().min_w(0).truncate().text_color(u.stale ? t.ansi3 : t.dim)
           .child((u.fetched ? `Updated ${clock(u.fetched, false)}` : "Not updated yet") + (u.stale ? ` · cached (${u.stale})` : "")))
-        .child(h_flex().id("codex-limits-refresh-btn").flex_none().gap(5).px(8).py(3).items_center().rounded(5).bg(t.solid).text_color(t.solid_foreground)
+        .child(Button.new("codex-limits-refresh-btn").tab_stop(!this.loading).disabled(this.loading).flex().focus(s => s.bg(t.selected)).flex_none().gap(5).px(8).py(3).items_center().rounded(5).bg(t.solid).text_color(t.solid_foreground)
           .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => fetchUsage(cx, this, true))
           .child(svg(ICON("refresh")).size(11).when(this.loading, (s) => s.spin(900)))
           .child(this.loading ? "Refreshing…" : "Refresh")));
