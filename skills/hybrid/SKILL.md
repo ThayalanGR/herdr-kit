@@ -42,6 +42,8 @@ Pick the lightest capable template and effort. Wait for launcher success and rec
 
 Report meaningful milestones. One wait per tool call. A message can arrive before done. Inspect reports and verify the result file and notes. Keep working on independent tasks while helpers run.
 
+If no message arrives, use `hc wait tNN` and inspect `hc get tNN` for the recorded child. Check parent, owner, delivery and turn. If the turn completed, check the result file and use `hc read tNN --lines 20` locally for an HC-REPORT in the child's final answer. Ignore echoed instructions and earlier turns. Verify the evidence independently. If the answer is missing or ambiguous, retain the worker and report the gap. Do not forward raw terminal output.
+
 ## Closing a delegated tab
 
 Every lead owns cleanup of its own workers. Check `hc-sweep` before returning. After accepting the worker's written report and saving the evidence, run `hc-sweep --collect tNN` for that recorded address. Collect leaves first. Core's `reported` flag tracks agent status. A worker still finishing needs `hc wait tNN` first.
@@ -52,5 +54,5 @@ Protect handoffs, pinned or active work, blocked or unreported workers and unrel
 
 1. Read `brief.md` and `notes.md` before acting. Stay inside the brief's scope.
 2. Append decisions and blockers to `notes.md` as you go.
-3. Write the full result to `<your-name>.md` (your `--name`), then `hc send <parent> "<one line> — <path>"`.
+3. Write the full result to `<your-name>.md` (your `--name`), then `hc send <parent> "<one line> — <path>"`. If the socket or files are inaccessible, finish with `HC-REPORT` and a short, non-sensitive result, checks and blockers in the final answer. Identify any missing artifacts. Do not seek broader permissions or send twice.
 4. Start further agents only if the brief explicitly allows it. For those workers, launch with `hc-visible --allow-agents` to omit the default instruction prohibiting delegation.

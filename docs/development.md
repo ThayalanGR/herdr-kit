@@ -82,6 +82,25 @@ Check fresh included usage for both providers and all applicable session and wee
 - Leave startup decisions to the operator. After approval, check the same child's turn and screen. Only if the task was never delivered and the child is idle, send it once with `hc send --if idle`. Avoid a second launch.
 - Verify the report, result file, timestamped note and restored focus. Collect only an owned, finished worker with `hc-sweep --collect`. If the pane closed before Core marked the terminal finished, inspect the same record, ownership and pane absence before retrying guarded collection. Preserve handoffs.
 
+### When a worker cannot reach Core
+
+The parent can read a child's completed turn even if the child's sandbox blocks
+`hc send`. The launcher includes a fallback instruction for workers and prints
+the child's address after delivery. This is a pull by the parent, so a fallback
+does not trigger a message notification.
+
+1. Use `hc wait tNN` for the recorded child. Check `hc get tNN` for ownership,
+   delivery and a completed turn. A wait can also return early on a message.
+2. Inspect the assigned report and notes. If necessary, read `hc read tNN --lines 20`
+   locally for the final HC-REPORT summary. A marker in an echoed prompt or
+   an older turn is insufficient. Keep private terminal text out of reports.
+3. Verify the work and save the evidence before normal guarded collection.
+   If a required artifact is missing or the turn is unclear, retain the child.
+
+This fallback assumes the parent has Core access. It grants the child no new
+socket or directory access. Direct `hc run` calls outside `hc-visible` need
+their own reporting instructions.
+
 ## Preview, test and ship
 
 Use live reload for local testing. Keep VERSION unchanged until an explicit release request. Approval of a fix alone does not authorize a release.

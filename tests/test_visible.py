@@ -32,13 +32,28 @@ class VisibleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / "restored").exists())
         self.assertIn("--outlive-parent", (self.home / "run").read_text())
+        self.assertNotIn("HC-REPORT", (self.home / "run").read_text())
+        self.assertNotIn("hc read t2", result.stderr)
         self.assertEqual(json.loads(result.stdout.splitlines()[0])["terminal"], "t2")
+
+    def test_worker_has_socket_independent_return_path(self):
+        result = self.launch("delayed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launch = (self.home / "run").read_text()
+        self.assertIn("hc send t1", launch)
+        self.assertIn("HC-REPORT", launch)
+        self.assertIn("Do not start other agents", launch)
+        self.assertNotIn("--dangerously", launch)
+        self.assertIn("hc wait t2", result.stderr)
+        self.assertIn("hc read t2 --lines 20", result.stderr)
+        self.assertEqual(len(launch.splitlines()), 1)
 
     def test_undelivered_task_stays_visible(self):
         result = self.launch("blocked")
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue((self.home / "attached").exists())
         self.assertIn("startup dialog", result.stderr)
+        self.assertNotIn("hc wait t2", result.stderr)
         self.assertIn("hc read t2", result.stderr)
 
     def test_desktop_learns_about_new_terminal_late(self):

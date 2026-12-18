@@ -50,6 +50,7 @@ parent_space() {
 parent_space >/dev/null
 if [[ $mode == worker ]]; then
   task="$task Report with hc send $parent when done or stuck."
+  task="$task If the socket or report files are inaccessible, do not escalate or retry. End your final reply with HC-REPORT followed by a short, non-sensitive summary of the result, checks and blockers. Mention any missing files."
   if [[ $allow_agents == false ]]; then
     task="$task Do not start other agents."
   fi
@@ -202,3 +203,6 @@ attached_tab | "$jq" -e --arg space "$space" '.space_id==$space and .has_parent'
   select(.address==$id and .parent==$parent and .labels["hybrid.launch"]==$token and
     .labels["herdr.tab"]==$tab and .keep==true and .state=="live" and .status.app!=null) |
   {parent,notify,status}'
+if [[ $mode == worker ]]; then
+  echo "If no report arrives, use hc wait $id and verify hc get $id before checking hc read $id --lines 20 for HC-REPORT." >&2
+fi
