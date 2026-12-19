@@ -60,6 +60,9 @@ function button(id, label, action, symbol, active = false) {
     .when(!symbol, el => el.child(label));
 }
 
+const captureAddress = key => key.replace(/^menu[a-z0-9]+-/, "");
+const copyHint = "Copy the selected text, then click Paste.";
+
 function selectionText(address) {
   const current = focused();
   const target = terminals().find(t => t.address === address);
@@ -70,7 +73,7 @@ function selectionText(address) {
   let text = "";
   for (let row = a.row; row <= b.row; row += 128) {
     const chunk = terminalRows(terminal, row, Math.min(128, b.row-row+1));
-    if (!chunk?.rows.length) throw Error("Selection unavailable");
+    if (!chunk?.rows.length) throw Error(copyHint);
     chunk.rows.forEach((line, i) => {
       const index = row + i;
       text += line.cells.slice(index === a.row ? a.col : 0, index === b.row ? b.col+1 : undefined)
@@ -111,6 +114,10 @@ export default class Notes extends View {
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
+        if (command.startsWith("prepare-menu")) {
+          this.prepareCapture(command.slice(8),cx);
+          continue;
+        }
         if (command.startsWith("capture-")) {
           if (this.ready) this.capture(command.slice(8),cx);
           else this.pendingCommand = command;
@@ -151,12 +158,42 @@ export default class Notes extends View {
     run("terminal.paste");
   }
 
-  capture(address,cx) {
+  prepareCapture(key,cx) {
+    this.pendingCapture = null;
+    const address = captureAddress(key);
+    if (!address || address === key) return;
+    // Keep this menu's selection in memory only. A dismissed menu cannot
+    // supply text to a later click, even in the same pane.
+    let text;
+    try { text = selectionText(address); } catch { return; }
+    if (!text) return;
+    this.pendingCapture = {key,text,note:this.note?.id};
+    cx.timer.after(30000, () => {
+      if (this.pendingCapture?.key === key) this.pendingCapture = null;
+    });
+  }
+
+  capture(key,cx) {
+    const pending = this.pendingCapture;
+    this.pendingCapture = null;
+    this.insertCapture(() => {
+      if (pending?.key !== key) return selectionText(captureAddress(key));
+      if (pending.note && pending.note !== this.note.id) throw Error("Note changed. Select the text again.");
+      return pending.text;
+    },cx);
+  }
+
+  pasteCapture(cx) {
+    this.insertCapture(() => cx.read_from_clipboard(),cx);
+  }
+
+  insertCapture(readText,cx) {
     try {
-      const text = selectionText(address);
-      if (!text) throw Error("Select terminal text again.");
-      if (!this.editor || this.note?.trashed || this.note?.archived || this.confirm)
+      if (!this.note || !this.editor || this.note.trashed || this.note.archived || this.confirm)
         throw Error("Open an editable note first.");
+      const text = readText();
+      if (!text) throw Error(copyHint);
+      this.error = "";
       this.menuOpen = this.settingsOpen = false;
       this.page = "";
       this.editor.capture(text,cx);
@@ -997,6 +1034,7 @@ export default class Notes extends View {
       .child(button("retry","Retry",cx => this.task(cx,() => this.save(failed)))));
     else if (this.error) root.child(h_flex().items_center()
       .child(div().flex_1().text_color(t.blocked).child(this.error))
+      .when(this.error === copyHint, el => el.child(button("paste-capture","Paste",cx => this.pasteCapture(cx))))
       .child(button("dismiss","Dismiss",() => { this.error = ""; })));
     root.child(this.content(t));
     if (browsing || this.page === "preview" || this.page === "history") return root;

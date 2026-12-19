@@ -42,7 +42,7 @@ Drag across blocks or use Shift with ↑ or ↓. Right-click the selection and c
 
 Right-click a note tab for **Pin**, **Rename file** and the same actions as the note menu. Filenames follow the heading until renamed. Press Return to save a filename, or clear it to follow the heading again. Shared paths use private per-note aliases so earlier links keep working after a rename.
 
-Select terminal output and right-click **Insert into active note**. Use Shift-right-click if the terminal program handles the mouse. Notes inserts at the last caret or appends when there is no caret. With a custom terminal menu use the selection button in Notes instead.
+Select terminal output or text in an agent's input box and right-click **Insert into active note**. Use Shift-right-click if the terminal program handles the mouse. If only the agent can see the selection, copy the text and click **Paste** in the Notes prompt. Notes inserts at the last caret or appends when there is no caret. With a custom terminal menu use the selection button in Notes instead.
 
 ## Agent handoffs
 

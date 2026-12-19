@@ -427,6 +427,60 @@ test("terminal capture appends or inserts at the caret and never overwrites sele
   assert.equal(e.body,"libcdne\nbcd");
 });
 
+test("an input selection survives a redraw only for the menu that opened on it", t => {
+  terminal = {address:"t1", selection:{start:{row:0,col:1},end:{row:0,col:3}}};
+  t.after(()=>{terminal=null;});
+  const n = notesView();
+  n.open({id:"draft",title:"Test",body:"line",folder:"",tags:""});
+  n.editor.callbacks.change = () => {};
+  n.prepareCapture("menu1-t1",cx);
+  terminal.selection = null;
+  n.capture("menu1-t1",cx);
+  assert.equal(n.editor.body,"line\nbcd");
+  n.capture("menu1-t1",cx);
+  assert.equal(n.editor.body,"line\nbcd");
+  terminal.selection = {start:{row:0,col:0},end:{row:0,col:1}};
+  n.prepareCapture("menu2-t1",cx);
+  terminal.selection = null;
+  n.capture("menu3-t1",cx);
+  assert.equal(n.editor.body,"line\nbcd");
+  let expire;
+  terminal.selection = {start:{row:0,col:0},end:{row:0,col:1}};
+  n.prepareCapture("menu4-t1",{timer:{after(_,fn){expire=fn;}}});
+  terminal.selection = null;
+  expire();
+  n.capture("menu4-t1",cx);
+  assert.equal(n.editor.body,"line\nbcd");
+  terminal.selection = {start:{row:0,col:0},end:{row:0,col:1}};
+  n.prepareCapture("menu5-t1",cx);
+  n.open({id:"other",title:"Other",body:"unchanged",folder:"",tags:""});
+  n.capture("menu5-t1",cx);
+  assert.equal(n.editor.body,"unchanged");
+  assert.match(n.error,/Note changed/);
+});
+
+test("a selection private to the input box requires an explicit paste", t => {
+  terminal = {address:"t1",selection:null};
+  t.after(()=>{terminal=null;});
+  const n = notesView();
+  n.open({id:"draft",title:"Test",body:"line",folder:"",tags:""});
+  n.editor.callbacks.change = () => {};
+  let reads=0;
+  const context={...cx,read_from_clipboard(){reads++;return "draft text";}};
+  n.capture("t1",context);
+  assert.equal(reads,0);
+  assert.equal(n.editor.body,"line");
+  assert.match(n.error,/copy/i);
+  n.ready = true;
+  find(n.render(theme()),node=>node.props.accessibility_label==="Paste").props.on_click({},context);
+  assert.equal(reads,1);
+  assert.equal(n.editor.body,"line\ndraft text");
+  assert.equal(n.error,"");
+  n.note.archived = true;
+  n.pasteCapture(context);
+  assert.equal(reads,1);
+});
+
 test("heading typography matches the editing field and the list marker stays separate", () => {
   const e = new Editor("## Title\n- item",{change(){}});
   const read = find(e.render(theme()),node => node.props.id === e.active.id);

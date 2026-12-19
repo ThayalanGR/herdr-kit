@@ -61,6 +61,32 @@ class KitTest(unittest.TestCase):
         self.assertFalse(menu.exists())
         self.assertEqual(stock.read_text(), original)
 
+    def test_menu_requests_selection_before_focus_and_reuses_key(self):
+        stock = self.app / "mods/menu/main.js"
+        stock.parent.mkdir()
+        stock.write_text("""
+function items(p, git) { return terminals(); }
+class Menu {
+  init(_props, cx) { cx.focus(); }
+  render() { return items(props(), this.git); }
+  choose() { return items(props(), this.git)[0][1]; }
+}
+""")
+        self.call(KIT, "install")
+        menu = self.app / "mods/notes-menu/main.js"
+        script = menu.read_text() + """
+const assert = require("node:assert/strict");
+const events = [], terminals = () => [], run = command => events.push(command);
+const props = () => ({tab:"pane",target:{terminal:"t7"}});
+const menu = new Menu();
+menu.init({}, {focus:()=>events.push("focus")});
+assert.match(events[0], /^notes[.]prepare-menu[a-z0-9]+-t7$/);
+assert.equal(events[1], "focus");
+assert.equal(menu.render()[0][1], menu.choose());
+assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-notes.capture-"));
+"""
+        self.call("node", "-e", script)
+
     def test_local_development(self):
         ctl = self.bin / "launchctl"
         ctl.write_text('#!/bin/sh\ncase "$1" in print) test -e "$HOME/active";; bootstrap) touch "$HOME/active";; bootout) unlink "$HOME/active";; esac\n')

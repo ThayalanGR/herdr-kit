@@ -86,11 +86,22 @@ def notes_menu():
     signature = "function items(p, git) {"
     if text.count(signature) != 1 or "terminals" not in text:
         return None
-    return text.replace(signature, """function items(p, git) {
+    # The pane's selection may disappear when the popup takes focus. Give
+    # Notes a per-menu key before focus changes. No selected text in commands.
+    init = "init(_props, cx) {"
+    call = "items(props(), this.git)"
+    if text.count(init) == 1 and text.count(call) >= 2:
+        text = text.replace(init, init + """
+    const target = props();
+    if (target?.tab === "pane" && target.target?.terminal) {
+      this.noteCapture = "menu" + Date.now().toString(36) + Math.random().toString(36).slice(2) + "-";
+      run("notes.prepare-" + this.noteCapture + target.target.terminal);
+    }""").replace(call, "items(props(), this.git, this.noteCapture)")
+    return text.replace(signature, """function items(p, git, capture = "") {
   const list = stockItems(p, git);
   if (p?.tab !== "pane") return list;
   const address = p.target?.terminal;
-  if (address) list.unshift(["Insert into active note", "sheet-tabs-notes.capture-" + address, {}]);
+  if (address) list.unshift(["Insert into active note", "sheet-tabs-notes.capture-" + capture + address, {}]);
   return list;
 }
 
