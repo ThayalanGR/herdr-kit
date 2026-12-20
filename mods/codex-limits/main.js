@@ -4,6 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { exec, theme, props, shared, setShared, closeOverlay, window as appWindow, checking, settings } from "herdr";
 import { openFooterPopup } from "./popup.js";
+import { withHistory, historyPanel, localDate } from "./history.js";
 
 const KEY = "codex-limits";
 const ICON = (name) => `mods/codex-limits/${name}.svg`;
@@ -29,7 +30,9 @@ function fetchUsage(cx, self, refresh = false) {
     self.loading = false;
     if (sessionStorage.getItem(key) !== deadline) return;
     sessionStorage.removeItem(key);
-    if (JSON.stringify(shared(KEY)) !== JSON.stringify(u)) setShared(KEY, u);
+    const previous = shared(KEY);
+    u = withHistory(previous, u);
+    if (JSON.stringify(previous) !== JSON.stringify(u)) setShared(KEY, u);
     cx.notify();
   });
 }
@@ -39,10 +42,10 @@ const left = (sec) => {
   const m = Math.max(0, Math.round((sec - now()) / 60));
   return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
 };
-// The runtime ignores toLocaleString options, so format by hand: "13:09", "Thu 04:29".
+// The runtime ignores toLocaleString options, so format by hand.
 const clock = (sec, withDay) => {
   const d = new Date(sec * 1000), hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return withDay ? `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${hm}` : hm;
+  return withDay ? `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${localDate(sec)} ${hm}` : hm;
 };
 const pct = (n) => `${n < 10 && n % 1 ? n.toFixed(1) : Math.round(n)}%`;
 const amount = (n, cur) => `${cur === "USD" ? "$" : ""}${n % 1 ? n.toFixed(2) : n}`;
@@ -271,7 +274,8 @@ export default class CodexLimits extends View {
         .when(list.length > 0, (el) => el.child(v_flex().flex_none().gap(2)
           .child(div().px(2).pb(2).child(this.section(t, "Plan limits")))
           .children(list.map((l) => this.limitRow(t, u, l, b)))))
-        .when(Boolean(u.credits?.enabled), (el) => el.child(div().h(1).mx(2).bg(t.border)).child(this.credits(t, u, b))))
+        .when(Boolean(u.credits?.enabled), (el) => el.child(div().h(1).mx(2).bg(t.border)).child(this.credits(t, u, b)))
+        .when(Boolean(u.history?.length), el => el.child(historyPanel(t, KEY, u.history, this, clock, pct))))
       .child(h_flex().flex_none().gap(8).justify_between().items_center().px(2).pt(6).pb(2).border_t(1).border_color(t.border).text_size(11)
         .child(div().flex_1().min_w(0).truncate().text_color(u.stale ? t.ansi3 : t.dim)
           .child((u.fetched ? `Updated ${clock(u.fetched, false)}` : "Not updated yet") + (u.stale ? ` · cached (${u.stale})` : "")))

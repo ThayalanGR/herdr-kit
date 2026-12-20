@@ -66,8 +66,8 @@ async function harness(mod) {
   }
   const module = source(mod);
   await module.link(name => {
-    if (name === "./popup.js")
-      return new SourceTextModule(readFileSync(new URL("../mods/usage-bar/popup.js", import.meta.url), "utf8"), { context });
+    if (name === "./popup.js" || name === "./history.js")
+      return new SourceTextModule(readFileSync(new URL("../mods/usage-bar/" + name, import.meta.url), "utf8"), { context });
     if (name.startsWith("./")) return source(name.slice(2, -3));
     const exports = imports[name];
     assert.ok(exports, name);
@@ -211,3 +211,55 @@ test("Keep Awake shows both active states in narrow space and shares the footer 
   assert.deepEqual(Array.from(env.calls[2].slice(-2)), ["lid", "off"]);
   assert.equal(env.data.get("keep-awake.pending"), null);
 });
+
+test("local daily history retains fresh account snapshots and detects only observed early changes", async () => {
+  const script = new SourceTextModule(readFileSync(new URL("../mods/usage-bar/history.js", import.meta.url), "utf8"));
+  await script.link(name => {
+    const names = name === "gpui-kit" ? ["div"] : ["Button", "h_flex", "v_flex"];
+    return new SyntheticModule(names, () => {});
+  });
+  await script.evaluate();
+  const { withHistory } = script.namespace;
+  const base = new Date(2026,11,20,12).getTime()/1000, day = 86400;
+  const check = (prev, fetched, w, wr, extra = {}) =>
+    withHistory(prev, { fetched, w, wr, ...extra }, fetched);
+  const old = check(null,base,80,base+2*day,{credits:{balance:55}});
+  assert.equal(old.history.length,1);
+  assert.equal(old.history[0].credits,undefined);
+  const next = check(old,base+300,0,base+7*day);
+  assert.equal(next.history.length,1);
+  assert.equal(next.history[0].early.before,80);
+  assert.equal(check(next,base+600,2,base+7*day).history[0].early.after,0);
+  for (const change of [{error:"offline"},{stale:"cached"}])
+    assert.deepEqual(check(old,base+300,0,base+7*day,change).history,old.history);
+  assert.deepEqual(withHistory(old,{fetched:base+300,w:1},base+900).history,old.history);
+  assert.equal(check(old,base+300,0,base+2*day+1).history[0].early,undefined);
+  assert.equal(check(old,base+3*day,0,base+10*day).history[0].early,undefined);
+  assert.equal(check(old,base+300,95,base+7*day).history[0].early,undefined);
+  let data = old;
+  for (let i=1;i<=31;i++) data = check(data,base+i*day,30,null);
+  assert.equal(data.history.length,30);
+  assert.equal(data.history[29].at,base+2*day);
+});
+
+for (const name of ["claude-limits","codex-limits"]) {
+  test(name + " shows account-wide history only on the Mac that observed it", async () => {
+    const mac = await harness(name), other = await harness(name);
+    const now = Math.floor(Date.now()/1000);
+    mac.host.response = {fetched:now-90,w:80,wr:now+172800};
+    other.host.response = {fetched:now,w:0,wr:now+604800};
+    mac.create();
+    other.create();
+    await flush();
+    const popup = mac.create("detail");
+    mac.host.response = other.host.response;
+    lookup(popup.view.render(),name+"-refresh-btn").style.on_click({},popup.cx);
+    await flush();
+    const card = popup.view.render();
+    assert.ok(strings(card).some(s => s.includes("Possible early weekly reset")));
+    assert.equal(other.data.get(name).history[0].early,undefined);
+    lookup(card,name+"-history").style.on_click({},popup.cx);
+    assert.ok(strings(popup.view.render()).some(s => s.includes("7d 100%")));
+    assert.equal(mac.calls.length,2);
+  });
+}

@@ -28,7 +28,9 @@ For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit
 1. Press ⌘⌥N and type a goal. Type `/` on a fresh line and choose **To-do list**. Press Tab to accept an inline suggestion or Escape to dismiss it. With no suggestion, Tab indents a list item and Shift-Tab moves it back.
 2. Use the folder breadcrumb to file the note. **All notes** searches titles, tags and folders. Closing a tab keeps the note.
 3. Use **Copy link** to share the local file path with an agent on this Mac. For a fixed version, use **Copy snapshot link** from the note menu.
-4. Click a usage meter for reset details. If the window is narrow, look for the provider icons. Keep Awake lives beside the stacked layers button.
+4. Click a usage meter for reset details and **History on this Mac**. Each provider shows the last fresh account-wide percentages observed per local day for up to 30 days. Other devices affect those percentages. Each Mac keeps its own readings in Herdr’s local shared state. No history sync or extra provider requests. A possible early weekly reset means usage fell and the deadline moved later before the prior deadline. Switching accounts can also cause this indication.
+
+   If the window is narrow, look for the provider icons. Keep Awake lives beside the stacked layers button.
 
 ## Settings
 

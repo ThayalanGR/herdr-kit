@@ -237,6 +237,8 @@ def build(cfg, stage, app, source=ROOT, dev=None):
             shutil.copyfile(source / "mods/claude-limits" / icon, target / icon)
         if name in ("claude-limits", "codex-limits", "keep-awake"):
             shutil.copyfile(source / "mods/usage-bar/popup.js", target / "popup.js")
+        if name in ("claude-limits", "codex-limits"):
+            shutil.copyfile(source / "mods/usage-bar/history.js", target / "history.js")
         if name == "usage-bar":
             for provider in ("claude-limits", "codex-limits"):
                 shutil.copyfile(source / "mods" / provider / "main.js", target / (provider + ".js"))
