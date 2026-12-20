@@ -95,6 +95,10 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.call(KIT, "install")
         data = self.home / ".local/share/herdr-kit"
         before = (data / "state.json").read_bytes()
+        overrides = [self.home / ".config/herdr-core/templates/codex-lead.md",
+                     self.home / ".claude/skills/hybrid/SKILL.md"]
+        for path in overrides:
+            path.write_text("local override")
         original = self.notes.read_bytes()
         source = self.home / "source"
         source.mkdir()
@@ -138,6 +142,10 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.assertFalse((data / "previous.json").exists())
         self.assertFalse(job.exists())
         self.assertFalse((data / "dev.json").exists())
+        for path in overrides:
+            self.assertEqual(path.read_text(), "local override")
+        (self.bin / "herdr-app").write_text("#!/bin/sh\nexit 0\n")
+        self.assertIn("locally changed", self.call(KIT, "plan", fail=True))
 
     def test_desktop_updates(self):
         launcher = self.bin / "herdr-app"

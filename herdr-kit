@@ -422,8 +422,14 @@ def transition(old, new, preview=False, adopt=False, uninstall=False, settings=N
     prior, wanted = old.get("files", {}), new.get("files", {})
     for filename in sorted(prior.keys() | wanted.keys()):
         path = Path(filename)
-        current = snapshot(path)
         previous, desired = prior.get(filename), wanted.get(filename)
+        # Dev mode never deploys Hybrid skills or role templates. Preserve
+        # their release baseline and leave local edits for the next install.
+        if development and previous and desired and previous["value"] == desired["value"] and (
+                path.parent == HOME / ".config/herdr-core/templates" or
+                path.parent.parent in (HOME / ".claude/skills", HOME / ".agents/skills")):
+            continue
+        current = snapshot(path)
         initial = previous["original"] if previous else current
         target = desired["value"] if desired else initial
         if desired:
