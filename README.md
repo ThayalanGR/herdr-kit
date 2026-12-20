@@ -8,11 +8,19 @@ An independent macOS toolkit for people who use Herdr with coding agents. Write 
 
 ## Install
 
-Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.21 and hc 0.1.23. Install jq for Hybrid. Signed updates use Git with SSH signature support and OpenSSH.
+Open Herdr once. You need Python 3.9+, the Herdr CLI on PATH, and a stock main layout. Tested with Herdr 0.1.21 and hc 0.1.23. Install jq for Hybrid. Updates use Git, OpenSSH and, after v0.5.0, a current GitHub CLI (`gh`) with attestation support. No GitHub login is required for verification.
 
 **Hybrid workers run with full access by default.** When hc and jq are present, installing or upgrading the Kit sets up detected Claude and Codex workers, including reviewers, to run commands without approval. Codex also disables its sandbox. Use only trusted projects and briefs. To disable Hybrid, set `"hybrid": false` in `~/.config/herdr-kit/config.json` before installing or updating.
 
-Download the tar.gz asset from [Releases](https://github.com/ThayalanGR/herdr-kit/releases/latest). Extract the release archive, open its directory in Terminal and choose one install command. For daily updates, run `ssh-keygen -lf release.pub` and compare the fingerprint with the maintainer’s key through a separate trusted channel before using `--ota`.
+Download the archive and `provenance.json` from [Releases](https://github.com/ThayalanGR/herdr-kit/releases/latest). For v0.5.0 and later, verify the archive before extracting it. Substitute your downloaded filename.
+
+```sh
+gh attestation verify herdr-kit-0.5.0.tar.gz --bundle provenance.json \
+  --repo ThayalanGR/herdr-kit --deny-self-hosted-runners --source-ref refs/heads/main \
+  --cert-identity https://github.com/ThayalanGR/herdr-kit/.github/workflows/release.yml@refs/heads/main
+```
+
+Extract the verified archive, open its directory in Terminal and choose one install command. Older installations receive the SSH-signed v0.5.0 bridge first. Install `gh` on each Mac for the next update. If verification is unavailable the installed version stays in place.
 
 ```sh
 ./install.command           # local install

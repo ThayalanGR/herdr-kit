@@ -105,4 +105,4 @@ their own reporting instructions.
 
 Use live reload for local testing. Keep VERSION unchanged until an explicit release request. Approval of a fix alone does not authorize a release.
 
-Run [macOS validation](validation.md) on the candidate revision. Record the commit, test results and outstanding manual checks for the next Mac. A push to main shares source. Only an explicitly approved [signed release](operations.md#maintainer-release-checklist) should reach update subscribers. Keep signing on the designated maintainer Mac and verify the matching publication marker. Opted-in installations check at login and daily.
+Run [macOS validation](validation.md) on the candidate revision. Record the commit, test results and outstanding manual checks for the next Mac. Merge a tested PR to share source. Only an explicitly approved [signed release](operations.md#maintainer-release-checklist) should reach update subscribers. The designated Mac signs the v0.5.0 bridge once. Dispatch the verified workflow on main for this and later releases and verify the matching publication marker. Opted-in installations check at login and daily.
