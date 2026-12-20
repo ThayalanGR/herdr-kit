@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for f in install.command bin/{awake,claude-usage,lid-awake,herdr-tab-title.sh}; do sh -n "$f"; done
-for f in bin/hc-{visible,sweep} package.sh tests/{smoke,upgrade}-macos.sh; do bash -n "$f"; done
+for f in bin/hc-{visible,sweep} package.sh .github/scripts/release.sh tests/{smoke,upgrade}-macos.sh; do bash -n "$f"; done
 for f in mods/*/*.js; do node --input-type=module --check < "$f"; done
 node --check site/app.js
 python3 -m unittest discover -s tests

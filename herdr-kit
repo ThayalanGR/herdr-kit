@@ -581,6 +581,32 @@ def version(s):
     return tuple(map(int, match.groups()))
 
 
+BRIDGE_VERSION = "0.5.0"
+OFFICIAL = "ThayalanGR/herdr-kit"
+
+
+def verify_provenance(folder, tag, commit):
+    """Verify the exact Git source before checkout, without running candidate code."""
+    gh = shutil.which("gh")
+    require(gh, "Install GitHub CLI (gh) for attested updates. The installed Kit is unchanged.")
+    bundle = folder / "provenance.json"
+    subject = folder / "source.txt"
+    subject.write_text(f"{tag} {commit}\n")
+    # This fixed public URL requires no GitHub credential or login.
+    url = f"https://github.com/{OFFICIAL}/releases/download/{tag}/provenance.json"
+    run("/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--location",
+        "--proto", "=https", "--proto-redir", "=https", "--max-time", "45",
+        "--max-filesize", "4194304", "--output", bundle, url)
+    env = {k: v for k, v in os.environ.items() if k not in (
+        "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
+    env.update(GH_HOST="github.com", GH_CONFIG_DIR=str(folder / "gh"), GH_PROMPT_DISABLED="1")
+    run(gh, "attestation", "verify", subject, "--bundle", bundle, "--repo", OFFICIAL,
+        "--cert-identity", f"https://github.com/{OFFICIAL}/.github/workflows/release.yml@refs/heads/main",
+        "--cert-oidc-issuer", "https://token.actions.githubusercontent.com",
+        "--source-ref", "refs/heads/main", "--source-digest", commit,
+        "--deny-self-hosted-runners", env=env)
+
+
 def update(old, check):
     require(old, "Install first")
     if not check and DEV.exists():
@@ -605,13 +631,23 @@ def update(old, check):
             return run("git", "-C", tmp, *args, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
         git("init", "-q")
+        official = origin.removesuffix(".git").lower() == "https://github.com/" + OFFICIAL.lower()
         tags = git("ls-remote", "--refs", "--tags", origin, "v*")
         if origin.startswith("https://"):
-            published = git("ls-remote", "--refs", "--tags", origin, "published-v*")
-            markers = {line.split("/")[-1].removeprefix("published-"): line.split()[0]
-                       for line in published.splitlines()}
-            tags = "\n".join(line for line in tags.splitlines()
-                             if markers.get(line.split("/")[-1]) == line.split()[0])
+            patterns = ["published-v*"] + (["attested-v*"] if official else [])
+            markers = dict(line.split()[::-1] for line in
+                           git("ls-remote", "--refs", "--tags", origin, *patterns).splitlines())
+            eligible = []
+            for line in tags.splitlines():
+                oid, refname = line.split()
+                name = refname.removeprefix("refs/tags/v")
+                if not re.fullmatch(SEMVER, name):
+                    continue
+                ci = official and version(name) > version(BRIDGE_VERSION)
+                marker = ("attested-v" if ci else "published-v") + name
+                if markers.get("refs/tags/" + marker) == oid:
+                    eligible.append(line)
+            tags = "\n".join(eligible)
         releases = [t.split("/")[-1] for t in tags.splitlines() if re.fullmatch("v" + SEMVER, t.split("/")[-1])]
         require(releases, "No stable tags")
         tag = max(releases, key=lambda t: version(t[1:]))
@@ -621,11 +657,16 @@ def update(old, check):
         ref = "refs/tags/" + tag
         git("fetch", "-q", "--depth=1", "--no-tags", origin, ref + ":" + ref)
         require(git("rev-parse", ref) + "\t" + ref in tags.splitlines(), "Tag changed during update")
-        obj = git("cat-file", "tag", ref)
-        require(obj.splitlines()[2] == "tag " + tag and "\n-----BEGIN SSH SIGNATURE-----" in obj,
-                "Expected a signed tag with the exact release name")
-        git("-c", "gpg.ssh.allowedSignersFile=" + str(signer), "-c", "gpg.program=/usr/bin/false",
-            "-c", "gpg.x509.program=/usr/bin/false", "verify-tag", ref)
+        if official and version(tag[1:]) > version(BRIDGE_VERSION):
+            commit = git("rev-parse", ref + "^{commit}")
+            require(commit == git("rev-parse", ref), "Expected a direct commit tag")
+            verify_provenance(Path(tmp), tag, commit)
+        else:
+            obj = git("cat-file", "tag", ref)
+            require(obj.splitlines()[2] == "tag " + tag and "\n-----BEGIN SSH SIGNATURE-----" in obj,
+                    "Expected a signed tag with the exact release name")
+            git("-c", "gpg.ssh.allowedSignersFile=" + str(signer), "-c", "gpg.program=/usr/bin/false",
+                "-c", "gpg.x509.program=/usr/bin/false", "verify-tag", ref)
         require(git("show", ref + ":VERSION") == tag[1:], "Release version mismatch")
         print("Verified", tag)
         if not check:

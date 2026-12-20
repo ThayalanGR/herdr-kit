@@ -37,10 +37,16 @@ Set updates to true in config.json and run `herdr-kit install` to schedule check
 
 ## Maintainer release checklist
 
-1. Retain the Apache 2.0 license and the upstream notices. Use a personal repository with protected main and release tags. Configure Actions variable RELEASE_SSH_PUBLIC_KEY with the Ed25519 public key type and base64 value only.
-2. Only after an explicit release request, stop live reload with `herdr-kit dev stop`. Update VERSION using stable major.minor.patch numbering. Run tests/check.sh and the Mac install smoke test. Commit on a feature branch, review and integrate into main.
-3. Sign an annotated vX.Y.Z tag locally with the matching SSH signing key. Publishing that tag triggers the workflow. The key stays on the maintainer device.
-4. Actions runs the portable tests on Linux, verifies the tag and main ancestry, builds the archive and checksum, creates the GitHub release and marks the same tag object as published-vX.Y.Z. If a tag push fails to start a run, use Verify and release on main with the original signed tag. If marking fails, verify the existing release before restoring the marker.
-5. Updaters require matching tag objects and a trusted signature over the exact version. They refuse a mismatch with VERSION. A local mirror supports isolated testing without publication markers.
+1. Only after an explicit release request, save notes and stop live reload. Update VERSION on a feature branch. Run the [macOS checks](validation.md), including the isolated upgrade after committing. Review the PR and merge through the required GitHub Actions `test` check. Verify the resulting main commit and its VERSION.
+2. **Once, for v0.5.0 only**, use the original maintainer Mac. Fetch and fast-forward to the final migration commit on main. Verify there is no existing v0.5.0 tag. Sign that exact commit with the existing SSH key, verify it against the pinned signer and push only the signed tag. Leave the key on that Mac. Retain the public Actions variable `RELEASE_SSH_PUBLIC_KEY` (Ed25519 type and base64 only). Never replace a tag.
+3. From either Mac, verify `kit-gh api user -q .login` is the repository owner. Run `kit-gh workflow run release.yml --ref main -f tag=v0.5.0`, substituting the requested version. A tag push alone does not publish. For later versions CI creates the lightweight tag. The production-release environment allows main only. Watch the run through the release job.
+4. The workflow checks the signed bridge and main ancestry, builds the source package and attests both the archive and a source descriptor containing the tag and exact commit. It verifies downloaded assets before creating a marker. Compare the tag and marker object IDs with `git ls-remote --refs origin`. Verify the release assets and run `herdr-kit check` on the receiving Mac.
+5. For a failed publication inspect the existing tag, release and assets first. Retry the same workflow only on the same main revision. A mismatched existing asset or tag must stop publication. Keep main at that revision until publication completes.
 
-Run package.sh for a local build from HEAD. Only release builds with PUBLIC_KEY and GITHUB_REPOSITORY set include the automatic update bootstrap files.
+### Update trust
+
+The official repository uses `published-v0.5.0` as its final legacy marker. Keep this marker and the annotated tag available permanently. Old updaters always find the bridge first, even after missing several releases. After upgrading, run another check to see subsequent releases. Never create a legacy marker for later versions.
+
+For newer official releases, `attested-vX.Y.Z` and `vX.Y.Z` must point directly at the same commit. Before checking out any candidate, the updater reconstructs the source descriptor and verifies its downloaded Sigstore bundle with GitHub CLI. It checks the repository, exact release workflow on main, OIDC issuer, GitHub-hosted runner, source digest and version. Verification failures stop installation. Other repositories and local test mirrors retain SSH verification. To roll back locally use `herdr-kit rollback`, which pauses scheduled updates.
+
+Protect main against deletion and force pushes, require a tested PR, and deny tag changes and deletion for all three tag patterns. Restrict workflow dispatch to the owner. Keep Actions dependencies pinned. The release job uses short-lived GitHub credentials. No private signing key is stored in GitHub.
