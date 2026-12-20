@@ -7,7 +7,11 @@ for f in mods/*/*.js; do node --input-type=module --check < "$f"; done
 node --check site/app.js
 python3 -m unittest discover -s tests
 python3 -m unittest discover -s bridge/tests
-if git grep -IlE '(/Users/[^/]+/|--dangerously-skip-permissions|danger-full-access|@gmail\.com)' -- bin bridge templates skills mods; then
+if git grep -IlE '(/Users/[^/]+/|danger-full-access|@gmail\.com)' -- bin bridge templates skills mods; then
   echo "Remove machine-specific settings before packaging." >&2
+  exit 1
+fi
+if git grep -IlE -- '--dangerously-(skip-permissions|bypass-approvals-and-sandbox)' bin bridge skills mods; then
+  echo "Keep worker permission flags in template commands only." >&2
   exit 1
 fi

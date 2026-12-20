@@ -17,6 +17,8 @@ Needs a Herdr terminal (`$HC_TERMINAL_ID` set). Both agents read this skill.
 | `implementer` | Claude | work that needs Claude-specific tools |
 | `reviewer` | Claude | read-only review |
 
+Kit workers launch with full access and can execute commands without approval. Use trusted inputs only. Keep all project guardrails in the brief, including review-only roles. When Claude is the main session, it assigns work and relays verified results to the user.
+
 Delegate only when permitted. Prefer one bounded worker, reuse a live helper and avoid overlapping writes. Check installed usage widgets when available. Ask before changing providers if costs or data sharing could change. A missing or stale reading is unknown. Do not send credentials or unrelated context to helpers.
 
 ## Shared context: `~/.local/share/hybrid/<task>/`

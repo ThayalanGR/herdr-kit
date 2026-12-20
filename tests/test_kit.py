@@ -2,6 +2,7 @@ import json
 import os
 import plistlib
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -234,6 +235,30 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.call(KIT, "uninstall")
         self.assertFalse(self.layout.exists())
         self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new", "custom": "user"}})
+
+    def test_hybrid_worker_commands(self):
+        roles = ("codex-implementer", "codex-reviewer", "codex-lead", "implementer", "reviewer")
+        models = {"codex-reviewer": "fixture-a", "implementer": "fixture-b"}
+        self.cfg.write_text(json.dumps({"models": models}))
+        self.assertIn("full access", self.call(KIT, "plan"))
+        self.call(KIT, "install")
+        self.assertIn("Already current", self.call(self.bin / "herdr-kit", "install"))
+        folder = self.home / ".config/herdr-core/templates"
+        self.assertEqual({p.stem for p in folder.glob("*.md")}, set(roles))
+        for role in roles:
+            with self.subTest(role=role):
+                text = (folder / (role + ".md")).read_text()
+                command, = [line[9:] for line in text.splitlines() if line.startswith("command: ")]
+                if role.startswith("codex-"):
+                    expected = [str(self.bin / "codex"), "--no-daemon",
+                                "--dangerously-bypass-approvals-and-sandbox",
+                                "-c", "check_for_update_on_startup=false"]
+                else:
+                    expected = [str(self.bin / "claude"), "--dangerously-skip-permissions"]
+                if role in models:
+                    expected.extend(["--model", models[role]])
+                self.assertEqual(shlex.split(command), expected)
+                self.assertEqual(text.count("--dangerously"), 1)
 
     def test_adopt_and_drift(self):
         self.notes.parent.mkdir()

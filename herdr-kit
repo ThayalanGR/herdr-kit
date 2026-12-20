@@ -330,12 +330,9 @@ def build(cfg, stage, app, source=ROOT, dev=None):
             exe = shutil.which(provider)
             if not exe:
                 continue
-            cmd = [exe]
-            if provider == "codex":
-                cmd += ["--no-daemon", "-c", "check_for_update_on_startup=false"]
-            if role.stem in cfg["models"]:
-                cmd += ["--model", cfg["models"][role.stem]]
-            text = role.read_text().replace("{{command}}", shlex.join(cmd))
+            model = cfg["models"].get(role.stem)
+            args = " " + shlex.join(["--model", model]) if model else ""
+            text = role.read_text().replace("{{model}}", args).replace("{{executable}}", shlex.quote(exe))
             put(HOME / ".config/herdr-core/templates" / role.name, text.encode())
         for provider, folder in (("claude", ".claude"), ("codex", ".agents")):
             if shutil.which(provider):
@@ -555,6 +552,8 @@ def install(old, args, changes=None):
     cfg = options(desired)
     settings = None if user == desired else (before, pack(encode(desired), 0o600))
     require(re.fullmatch(SEMVER, VERSION), "Invalid VERSION")
+    if cfg["hybrid"]:
+        print("Hybrid workers run with full access and can execute commands without approval.")
     print("Enabled", ", ".join(k for k, value in cfg.items() if value is True))
     app = shutil.which("herdr-app")
     require(app, "Install Herdr and add herdr-app to PATH")

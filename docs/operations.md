@@ -7,7 +7,7 @@
 - The installer owns selected files and JSON entries. Local backups under ~/.local/share/herdr-kit include adopted files and can contain sensitive settings. Keep the directory private.
 - Finish active work and save notes before switching installations. Use the new layout after installing. Re-run install after Herdr updates to regenerate the layout and validate mods. If the stock layout is incompatible, stay on the previous version.
 - The two launchd labels are local.herdr-kit.update and local.herdr-kit.bridge. Check their logs under ~/.local/share/herdr-kit. The bridge listens on ~/.config/herdr/sessions/hc/herdr.sock. Source ~/.local/share/herdr-kit/current/bridge/zshrc-snippet.sh in shells that need it. Keep bridge disabled if another daemon owns the socket.
-- Use hc-visible inside a Herdr terminal. Use hc-sweep to inspect owned helpers and collect only verified, completed children. See [Hybrid](../skills/hybrid/SKILL.md). Approval prompts remain enabled according to the user's existing CLI policy.
+- Use hc-visible inside a Herdr terminal. Use hc-sweep to inspect owned helpers and collect only verified, completed children. See [Hybrid](../skills/hybrid/SKILL.md). The five Kit templates grant full access on install and upgrade. Codex uses `--dangerously-bypass-approvals-and-sandbox` and Claude uses `--dangerously-skip-permissions`. Reviewer limits and brief guardrails are instructions, with no CLI enforcement. Verify generated commands before delegating. Leave any startup or trust prompts to the operator.
 
 ## Troubleshooting
 

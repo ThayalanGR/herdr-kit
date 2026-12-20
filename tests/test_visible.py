@@ -43,6 +43,7 @@ class VisibleTest(unittest.TestCase):
         self.assertIn("hc send t1", launch)
         self.assertIn("HC-REPORT", launch)
         self.assertIn("Do not start other agents", launch)
+        # Core resolves permissions from the named template, never from the task text.
         self.assertNotIn("--dangerously", launch)
         self.assertIn("hc wait t2", result.stderr)
         self.assertIn("hc read t2 --lines 20", result.stderr)

@@ -43,8 +43,13 @@ for asset in layouts/main.json mods/sheet-tabs/{sidebar.js,foot-left.svg,foot-ri
 done
 printf '%s\n' '{"global":{"cmd-t":"tab.new"}}' > "$app/keys.json"
 printf '%s\n' '{"zoom":1}' > "$app/settings.json"
-printf '%s\n' '{"apple_suggestions":false,"claude_usage":false,"codex_usage":false,"hybrid":false,"bridge":false,"tab_titles":false,"toasts":false,"updates":false}' > "$config"
+printf '%s\n' '{"apple_suggestions":false,"claude_usage":false,"codex_usage":false,"hybrid":true,"bridge":false,"tab_titles":false,"toasts":false,"updates":false}' > "$config"
 cp "$config" "$scratch/config.json"
+templates="$test_home/.config/herdr-core/templates"
+for tool in hc jq claude codex; do
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "$test_home/.local/bin/$tool"
+  chmod 700 "$test_home/.local/bin/$tool"
+done
 
 isolated() {
   env -i HOME="$test_home" HERDR_APP_HOME="$app" TMPDIR="$scratch/tmp" \
@@ -73,6 +78,7 @@ isolated git config --global "url.$mirror.insteadOf" "$origin"
 
 echo "Installing v0.2.1"
 isolated "$python" "$baseline/herdr-kit" install
+cp -R "$templates" "$scratch/original-templates"
 isolated "$kit" trust --repository "$origin" --public-key "$scratch/fixture.pub"
 cmp "$baseline/herdr-kit" "$data/current/herdr-kit"
 cp "$data/state.json" "$scratch/installed.json"
@@ -91,6 +97,12 @@ cmp "$data/state.json" "$scratch/installed.json"
 isolated "$kit" panel update > "$scratch/updated.json"
 [[ $(cat "$data/current/VERSION") == "$candidate" ]] || fail "Update did not deploy $tag."
 cmp "$scratch/candidate-kit" "$data/current/herdr-kit"
+for role in codex-implementer codex-reviewer codex-lead; do
+  grep -q '^command: .* --dangerously-bypass-approvals-and-sandbox ' "$templates/$role.md" || fail "Missing full access for $role."
+done
+for role in implementer reviewer; do
+  grep -q '^command: .* --dangerously-skip-permissions$' "$templates/$role.md" || fail "Missing full access for $role."
+done
 cmp "$data/previous.json" "$scratch/installed.json"
 cmp "$config" "$scratch/config.json"
 cmp "$note" "$scratch/note.md"
@@ -102,6 +114,7 @@ isolated "$kit" panel check > "$scratch/current.json"
 
 echo "Rolling back to v0.2.1"
 isolated "$kit" panel rollback > "$scratch/rolled-back.json"
+diff -r "$scratch/original-templates" "$templates"
 [[ $(cat "$data/current/VERSION") == 0.2.1 && -f "$data/paused" ]] || fail "Rollback did not restore v0.2.1 and pause updates."
 cmp "$data/state.json" "$scratch/installed.json"
 cmp "$baseline/herdr-kit" "$data/current/herdr-kit"
