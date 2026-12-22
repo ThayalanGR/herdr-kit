@@ -284,6 +284,14 @@ for (const [name, url] of [
   });
 }
 
+test("claude-limits never shows a reset count, even with fresh data", async () => {
+  const env = await harness("claude-limits");
+  env.data.set("claude-limits", {...plan, fetched:Math.floor(Date.now()/1000), resets:{count:2}});
+  const text = strings(env.create("usage").view.render());
+  assert.ok(text.includes("Check availability"));
+  assert.ok(!text.some(s => s.includes("banked")));
+});
+
 test("banked resets are distinct from balances and scheduled resets", async () => {
   const env = await harness("codex-limits");
   const now = Math.floor(Date.now()/1000);
