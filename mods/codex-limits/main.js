@@ -3,6 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { exec, theme, props, shared, setShared, closeOverlay, window as appWindow, checking, settings } from "herdr";
+import { resetPanel } from "./resets.js";
 import { openFooterPopup } from "./popup.js";
 import { withHistory, historyPanel, localDate } from "./history.js";
 
@@ -10,7 +11,7 @@ const KEY = "codex-limits";
 const ICON = (name) => `mods/codex-limits/${name}.svg`;
 const BRAND = "icons/codex.svg";
 const ACCENT = "#648ef2";
-const POPUP = { width: 330, height: 272 };
+const POPUP = { width: 330, height: 358 };
 const SPAN = { session: 5 * 3600, weekly: 7 * 86400 };
 
 function fetchUsage(cx, self, refresh = false) {
@@ -274,6 +275,7 @@ export default class CodexLimits extends View {
         .when(list.length > 0, (el) => el.child(v_flex().flex_none().gap(2)
           .child(div().px(2).pb(2).child(this.section(t, "Plan limits")))
           .children(list.map((l) => this.limitRow(t, u, l, b)))))
+        .child(resetPanel(t, KEY, u, clock))
         .when(Boolean(u.credits?.enabled), (el) => el.child(div().h(1).mx(2).bg(t.border)).child(this.credits(t, u, b)))
         .when(Boolean(u.history?.length), el => el.child(historyPanel(t, KEY, u.history, this, clock, pct))))
       .child(h_flex().flex_none().gap(8).justify_between().items_center().px(2).pt(6).pb(2).border_t(1).border_color(t.border).text_size(11)

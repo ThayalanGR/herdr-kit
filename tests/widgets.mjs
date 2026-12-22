@@ -66,7 +66,7 @@ async function harness(mod) {
   }
   const module = source(mod);
   await module.link(name => {
-    if (name === "./popup.js" || name === "./history.js")
+    if (name === "./popup.js" || name === "./history.js" || name === "./resets.js")
       return new SourceTextModule(readFileSync(new URL("../mods/usage-bar/" + name, import.meta.url), "utf8"), { context });
     if (name.startsWith("./")) return source(name.slice(2, -3));
     const exports = imports[name];
@@ -263,3 +263,42 @@ for (const name of ["claude-limits","codex-limits"]) {
     assert.equal(mac.calls.length,2);
   });
 }
+
+for (const [name, url] of [
+  ["claude-limits", "https://claude.ai/settings/usage"],
+  ["codex-limits", "https://chatgpt.com/codex/settings/usage"],
+]) {
+  test(name + " opens only the official usage page, even offline", async () => {
+    const env = await harness(name);
+    env.data.set(name, {error:"offline", resets:{count:3,url:"https://example.invalid"}});
+    const panel = env.create("usage");
+    const card = panel.view.render();
+    assert.ok(strings(card).includes("Check availability"));
+    if (name === "claude-limits") assert.ok(strings(card).some(s => s.includes("Fable")));
+    const button = lookup(card, name+"-reset-link");
+    assert.equal(button.style.tab_stop,true);
+    const opened = [];
+    button.style.on_click({}, { open_url: link => opened.push(link) });
+    assert.deepEqual(opened,[url]);
+    assert.equal(env.calls.length,0);
+  });
+}
+
+test("banked resets are distinct from balances and scheduled resets", async () => {
+  const env = await harness("codex-limits");
+  const now = Math.floor(Date.now()/1000);
+  env.data.set("codex-limits",plan);
+  const panel = env.create("usage");
+  const display = data => {
+    env.data.set("codex-limits", {...plan,fetched:now,...data});
+    return strings(panel.view.render());
+  };
+  assert.ok(display({}).includes("Check availability"));
+  assert.ok(display({resets:{count:0}}).includes("None banked"));
+  const resets = {count:2,expires:now+86400};
+  assert.ok(display({resets}).includes("2 banked"));
+  assert.ok(display({resets}).some(s => s.startsWith("Next expiry")));
+  assert.ok(display({resets,stale:"cached"}).includes("Check availability"));
+  assert.ok(display({resets,fetched:now-301}).includes("Check availability"));
+  assert.ok(display({resets:{count:1,expires:now-1}}).includes("Check availability"));
+});
