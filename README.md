@@ -38,6 +38,8 @@ For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit
 3. Use **Copy link** to share the local file path with an agent on this Mac. For a fixed version, use **Copy snapshot link** from the note menu.
 4. Click a usage meter for reset details and **History on this Mac**. Each provider shows the last fresh account-wide percentages observed per local day for up to 30 days. Other devices affect those percentages. Each Mac keeps its own readings in Herdr’s local shared state. No history sync or extra provider requests. A possible early weekly reset means usage fell and the deadline moved later before the prior deadline. Switching accounts can also cause this indication.
 
+   **Limit resets** opens [Claude Usage](https://claude.ai/settings/usage) or [Codex Usage](https://chatgpt.com/codex/settings/usage) in your browser. Confirm the account and workspace before redeeming anything. Herdr never redeems a reset. Claude lists eligible [five-hour, weekly and Fable resets](https://support.claude.com/en/articles/17007452-what-is-a-limit-reset) on its Usage page. Codex reports banked resets when available. Click **Refresh** to request expiry details. [Redemption conditions](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex) can still apply.
+
    If the window is narrow, look for the provider icons. Keep Awake lives beside the stacked layers button.
 
 ## Settings

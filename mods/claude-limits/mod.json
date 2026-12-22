@@ -1,2 +1,2 @@
-{ "place": "none", "overlay": { "kind": "popup", "width": 330, "height": 448 },
+{ "place": "none", "overlay": { "kind": "popup", "width": 330, "height": 550 },
   "palette": [{ "title": "Claude plan usage", "command": "mod.open", "args": { "name": "claude-limits" }, "words": "limits quota usage" }] }

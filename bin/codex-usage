@@ -21,14 +21,14 @@ class UsageError(Exception):
     pass
 
 
-def account_limits():
+def account_limits(details=False):
     requests = [
         {"id": 0, "method": "initialize", "params": {
             "clientInfo": {"name": "herdr_usage", "version": "1"},
         }},
         {"method": "initialized"},
         {"id": 1, "method": "account/rateLimits/read", "params": {
-            "excludeResetCreditDetails": True,
+            "excludeResetCreditDetails": not details,
         }},
     ]
     with subprocess.Popen(
@@ -85,11 +85,27 @@ def credits_of(bucket):
     return None
 
 
+def reset_summary(summary):
+    # Only the aggregate is authoritative. Detail rows can be omitted or capped.
+    count = summary.get("availableCount") if isinstance(summary, dict) else None
+    if type(count) is not int or count < 0:
+        return None
+    result = {"count": count}
+    rows = summary.get("credits")
+    if count and isinstance(rows, list):
+        available = [r for r in rows if isinstance(r, dict) and r.get("status") == "available"]
+        times = [r.get("expiresAt") for r in available]
+        if len(times) == count and all(t is None or (type(t) is int and 0 < t < 253402300800) for t in times):
+            result["expires"] = min((t for t in times if t), default=None)
+    return result
+
+
 def widget_data(result):
     buckets = result.get("rateLimitsByLimitId") or {"codex": result["rateLimits"]}
     main = buckets.get("codex", result["rateLimits"])
     data = {"s": None, "sr": None, "w": None, "wr": None, "limits": [],
             "shares": [], "credits": credits_of(main), "fetched": int(time.time())}
+    data["resets"] = reset_summary(result.get("rateLimitResetCredits"))
     extra_buckets = sorted((name, bucket) for name, bucket in buckets.items() if name != "codex")
     for name, bucket in [("codex", main), *extra_buckets]:
         for window in (bucket.get("primary"), bucket.get("secondary")):
@@ -135,7 +151,7 @@ def cached_usage(force):
         if updated >= requested or (time.time() - updated < CACHE_TTL and (not force or failed)):
             return cached
         try:
-            data = widget_data(account_limits())
+            data = widget_data(account_limits(details=force))
         except (UsageError, OSError, ValueError, KeyError, TypeError) as exc:
             reason = str(exc) if isinstance(exc, UsageError) else "usage unavailable"
             data = {**cached, "stale": reason} if "fetched" in cached else {"error": reason}
