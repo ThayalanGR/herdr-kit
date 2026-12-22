@@ -18,7 +18,7 @@ export function resetPanel(t, key, usage, clock) {
   const status = !known ? "Check availability" : count ? `${count} banked` : "None banked";
   let hint = "See Usage for eligibility and confirmation.";
   if (claude) {
-    hint = "Check Limit resets for 5-hour, weekly or Fable offers. A Fable reset restores Fable weekly usage and refills your 5-hour limit if you have one.";
+    hint = "Claude grants resets occasionally. Any you hold appear under Limit resets with their expiry. A Fable reset restores Fable weekly usage and refills the 5-hour limit.";
   } else if (known && count && expires) {
     hint = `${count === 1 ? "Expires" : "Next expiry"} ${clock(expires, true)}`;
   } else if (known && count) {
