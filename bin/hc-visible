@@ -8,6 +8,10 @@ app="$(command -v herdr-app)"
 jq="$(command -v jq)"
 parent=${HC_TERMINAL_ID:?Run inside a Herdr terminal}
 [[ $parent =~ ^t[0-9a-z]+$ ]] || { echo 'Run inside a local Herdr terminal.' >&2; exit 2; }
+if [[ ${1:-} == --sibling ]]; then
+  shift
+  exec "$(dirname "$0")/hc-sibling" "$@"
+fi
 mode=worker
 allow_agents=false
 lifetime=(--bg)

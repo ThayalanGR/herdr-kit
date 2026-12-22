@@ -11,7 +11,7 @@ if git grep -IlE '(/Users/[^/]+/|danger-full-access|@gmail\.com)' -- bin bridge 
   echo "Remove machine-specific settings before packaging." >&2
   exit 1
 fi
-if git grep -IlE -- '--dangerously-(skip-permissions|bypass-approvals-and-sandbox)' bin bridge skills mods; then
-  echo "Keep worker permission flags in template commands only." >&2
+if git grep -IlE -- '--dangerously-(skip-permissions|bypass-approvals-and-sandbox)' bin bridge skills mods ':(exclude)bin/hc-sibling'; then
+  echo "Keep permission flags in worker templates and the interactive sibling launcher." >&2
   exit 1
 fi

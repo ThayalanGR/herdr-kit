@@ -60,6 +60,8 @@ Select terminal output or text in an agent's input box and right-click **Insert 
 
 ## Agent handoffs
 
+For an independent interactive tab use `hc-visible --sibling claude "Research" .` or `hc-visible --sibling codex "Review" .`. Add a quoted first task or `--resume SESSION_UUID`. These launch with **full access** in trusted folders. Verify the active Codex profile with `/permissions`. See the [Hybrid skill](skills/hybrid/SKILL.md) for delivery and recovery.
+
 With Hybrid enabled, run `hc-visible --handoff review . "Review the current changes"` inside a Herdr terminal. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
 
 ## Options

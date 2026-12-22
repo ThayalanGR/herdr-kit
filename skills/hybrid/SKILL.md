@@ -29,6 +29,21 @@ Delegate only when permitted. Prefer one bounded worker, reuse a live helper and
 - `notes.md`: append-only, both sides. One line each: `- <ISO time> <who>: <decision, finding or blocker>`. Never rewrite earlier lines.
 - `<child-name>.md`: the child's full result. The `hc send` report is one line plus this path.
 
+## Interactive sibling handoffs
+
+When the user asks for a new sibling Claude or Codex session, use the matching provider explicitly. For a saved conversation use its exact verified UUID after checking the original session has stopped. Never resume by latest, resend the old prompt or close a live conversation to change modes. Check fresh included session and weekly headroom for both providers before each launch. Stop on missing, stale or low headroom for any applicable window.
+
+```sh
+hc-visible --sibling claude "Claude research" "$repo" "$task"
+hc-visible --sibling codex "Codex review" "$repo" "$task"
+hc-visible --sibling claude "Claude research" "$repo" --resume "$session_id"
+hc-visible --sibling codex "Codex review" "$repo" --resume "$session_id"
+```
+
+Choose **one** command. Omit the task for an empty interactive tab. Siblings are independent sessions for the user, outside worker collection. They have full access and can execute commands without review. Use only in trusted folders. Herdr launches programs directly, so shell aliases do not apply. The launcher checks the menu command, foreground arguments, tab location and Claude bypass indicator. For Codex, check the active permission profile in `/permissions` before claiming full access. A resumed conversation may retain a different policy.
+
+Report the tab name, address, delivery and any unconfirmed permissions. On startup prompts or uncertain delivery inspect the same tab and leave decisions to the user. Never substitute a bare CLI launch, repeat the task or start another copy.
+
 ## Delegate
 
 Read `~/.claude/skills/herdr/SKILL.md` first. Use `hc-visible` from either agent. Keep internal subagents out of this workflow.
