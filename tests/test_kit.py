@@ -102,13 +102,20 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         original = self.notes.read_bytes()
         source = self.home / "source"
         source.mkdir()
-        for folder in ["mods", "bin"]:
+        for folder in ["mods", "bin", "skills"]:
             shutil.copytree(ROOT / folder, source / folder)
+        skill = source / "skills/hybrid/SKILL.md"
+        managed = self.home / ".agents/skills/hybrid/SKILL.md"
+        original_skill = managed.read_bytes()
+        skill.write_text("development preview")
         for name in ["herdr-kit", "layout.json", "VERSION"]:
             shutil.copy2(ROOT / name, source / name)
         cli = self.bin / "herdr-kit"
         self.call(source / "herdr-kit", "dev", "start")
         self.assertTrue(json.loads(self.call(cli, "panel", "status"))["development"])
+        self.assertTrue((self.bin / "hc-sibling").is_file())
+        self.assertEqual(managed.read_text(), "development preview")
+        self.assertEqual(overrides[1].read_text(), "local override")
         job = self.home / "Library/LaunchAgents/local.herdr-kit.dev.plist"
         edit = source / "mods/notes/main.js"
         self.assertIn(str(edit), plistlib.loads(job.read_bytes())["WatchPaths"])
@@ -142,6 +149,7 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.assertFalse((data / "previous.json").exists())
         self.assertFalse(job.exists())
         self.assertFalse((data / "dev.json").exists())
+        self.assertEqual(managed.read_bytes(), original_skill)
         for path in overrides:
             self.assertEqual(path.read_text(), "local override")
         (self.bin / "herdr-app").write_text("#!/bin/sh\nexit 0\n")

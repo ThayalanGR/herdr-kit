@@ -17,7 +17,7 @@ Start from an installed release on macOS. Save open notes first. Use a trusted c
 herdr-kit dev status
 ```
 
-Edit enabled mods, their helpers or `layout.json` in the checkout. The macOS watcher runs at login and on changes. Herdr reloads changed files. Reopen an existing popup if it still shows the old view. Use `herdr-kit dev sync` to retry a missed save or see validation errors. Watcher errors go to `~/.local/share/herdr-kit/local.herdr-kit.dev.log`.
+Edit enabled mods, their helpers, the managed Hybrid skill or `layout.json` in the checkout. The macOS watcher runs at login and on changes. Herdr reloads changed files. Reopen an existing popup if it still shows the old view. Use `herdr-kit dev sync` to retry a missed save or see validation errors. Watcher errors go to `~/.local/share/herdr-kit/local.herdr-kit.dev.log`.
 
 Kit Settings stays read-only and scheduled updates defer while developing. Run `herdr-kit dev stop` to restore the installed files before switching checkouts, changing features or updating. Your checkout, notes and previous rollback remain in place. Restart from the checkout after changing the watcher itself. Test installer, bridge, template and service changes in isolation.
 
@@ -75,6 +75,8 @@ kit_terminal_id && hc get "$HC_TERMINAL_ID"
 ```
 
 ## Verify a handoff
+
+For independent tabs use the [interactive sibling launcher](../skills/hybrid/SKILL.md#interactive-sibling-handoffs). It checks `programs.json` for the selected provider. The supported interactive arguments are `claude --dangerously-skip-permissions` and `codex --no-daemon --dangerously-bypass-approvals-and-sandbox`. Missing overrides use these defaults. Other menu commands stop the launch for review. The launcher leaves shell startup files untouched. Local overrides to managed skills are preserved.
 
 Check fresh included usage for both providers and all applicable session and weekly windows. Skip live tests if headroom is unknown, stale or low. Use one small synthetic task and follow the [Hybrid workflow](../skills/hybrid/SKILL.md).
 

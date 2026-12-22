@@ -302,8 +302,16 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         mod("toast-top")
     if dev is not None:
         if cfg["hybrid"]:
-            helper("hc-visible")
-            helper("hc-sweep")
+            for cmd in ("hc-visible", "hc-sibling", "hc-sweep"):
+                helper(cmd)
+            # Preview only managed, unmodified Hybrid skill copies.
+            skill = source / "skills/hybrid/SKILL.md"
+            if skill.is_file():
+                for folder in (".claude", ".agents"):
+                    path = (HOME / folder / "skills/hybrid/SKILL.md").resolve()
+                    if (path in (HOME / ".claude/skills/hybrid/SKILL.md", HOME / ".agents/skills/hybrid/SKILL.md")
+                            and str(path) in dev and snapshot(path) == dev[str(path)]["value"]):
+                        put(path, skill.read_bytes())
         if cfg["tab_titles"]:
             helper("herdr-tab-title.sh")
         put(APP / "layouts/herdr-kit.json", encode(layout(cfg, source)))
@@ -326,7 +334,7 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         label = "local.herdr-kit.update"
         put(agents / (label + ".plist"), service(label, [BIN / NAME, "update"], True))
     if cfg["hybrid"]:
-        for cmd in ("hc-visible", "hc-sweep"):
+        for cmd in ("hc-visible", "hc-sibling", "hc-sweep"):
             helper(cmd)
         for role in (ROOT / "templates").glob("*.md"):
             provider = "codex" if role.stem.startswith("codex-") else "claude"
@@ -426,11 +434,11 @@ def transition(old, new, preview=False, adopt=False, uninstall=False, settings=N
     for filename in sorted(prior.keys() | wanted.keys()):
         path = Path(filename)
         previous, desired = prior.get(filename), wanted.get(filename)
-        # Dev mode never deploys Hybrid skills or role templates. Preserve
-        # their release baseline and leave local edits for the next install.
+        # Leave unchanged skills and templates alone during live reload.
         if development and previous and desired and previous["value"] == desired["value"] and (
                 path.parent == HOME / ".config/herdr-core/templates" or
                 path.parent.parent in (HOME / ".claude/skills", HOME / ".agents/skills")):
+            desired["original"] = previous["original"]
             continue
         current = snapshot(path)
         initial = previous["original"] if previous else current
@@ -531,7 +539,7 @@ def development(release, operation):
         label = "local.herdr-kit.dev"
         job = plistlib.loads(service(label, [BIN / NAME, "dev", "sync"]))
         job.pop("KeepAlive")
-        paths = [source / "layout.json"]
+        paths = [source / "layout.json", source / "skills/hybrid/SKILL.md"]
         for folder in ("mods", "bin"):
             base = source / folder
             paths.append(base)
