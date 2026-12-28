@@ -41,7 +41,7 @@ async function harness(mod) {
     },
   });
   const base = {
-    Button: { new: id => builder("button", id) }, Switch: { new: id => builder("switch", id) },
+    Button: { new: id => builder("button", id) }, Switch: { new: id => builder("switch", id) }, Checkbox: { new: id => builder("checkbox", id) },
     h_flex: () => builder("row"), v_flex: () => builder("column"),
   };
   const imports = {
@@ -49,7 +49,7 @@ async function harness(mod) {
     "gpui-base": base,
     herdr: {
       theme: () => ({}), settings: () => ({ zoom: host.zoom }), window: () => ({ visible: host.visible }),
-      props: () => host.props, checking: () => false, notify() {},
+      props: () => host.props, checking: () => false, notify() {}, home: () => "/home", run() {},
       shared: key => data.get(key), setShared: (key, value) => { host.writes++; data.set(key, value); },
       openOverlay: overlay => overlays.push(overlay), closeOverlay: id => overlays.push(id),
       nextCommand: () => new Promise(() => {}),
@@ -309,4 +309,208 @@ test("banked resets are distinct from balances and scheduled resets", async () =
   assert.ok(display({resets,stale:"cached"}).includes("Check availability"));
   assert.ok(display({resets,fetched:now-301}).includes("Check availability"));
   assert.ok(display({resets:{count:1,expires:now-1}}).includes("Check availability"));
+});
+
+const kit = (change = {}) => ({
+  version: "0.7.1", development: false, trusted: true, available: null, paused: false, rollback: true, message: "Settings saved",
+  tools: ["codex", "claude", "hc", "jq", "swiftc"],
+  config: { notes: true, awake: false, relight: "auto", updates: true },
+  defaults: { notes: true, awake: true, relight: "auto", updates: false },
+  enabled: { notes: true, shortcuts: true, awake: false, toasts: true, relight: true, codex_usage: true, updates: true },
+  ...change,
+});
+
+// Opens Kit Settings with each request held until the test answers it.
+async function settingsPanel(status = kit()) {
+  const env = await harness("kit-settings");
+  const requests = [];
+  env.host.exec = args => new Promise(resolve => requests.push({
+    action: args[1], changes: JSON.parse(args[2]),
+    async reply(value) { resolve({ code: 0, stdout: JSON.stringify(value) }); await flush(); },
+    async fail(stderr) { resolve({ code: 1, stdout: "", stderr }); await flush(); },
+  }));
+  const { view, cx } = env.create("settings");
+  if (status) await requests[0].reply(status);
+  return {
+    env, requests, view,
+    node: id => descendants(view.render()).find(node => node.id === id),
+    text: () => strings(view.render()),
+    footer: () => strings({ node: descendants(view.render()).find(node => node.id === "kit-progress") }).join(" "),
+    flip(key, on) { this.node(key).style.on_change(on, cx); },
+    click(id) { this.node(id).style.on_click({}, cx); },
+    escape() { view.render().node.style.on_key_down({ key: "escape" }, cx); },
+  };
+}
+
+test("kit-settings switches move at once, save themselves and confirm", async () => {
+  const panel = await settingsPanel();
+  assert.equal(panel.node("awake").style.checked, false);
+  panel.flip("awake", true);
+  assert.equal(panel.node("awake").style.checked, true);
+  assert.deepEqual([panel.requests[1].action, panel.requests[1].changes], ["apply", { awake: true }]);
+  assert.match(panel.footer(), /Turning on Keep awake/);
+  assert.equal(panel.node("toasts").style.disabled, false, "other switches stay usable while saving");
+  await panel.requests[1].reply(kit({ enabled: { ...kit().enabled, awake: true } }));
+  assert.match(panel.footer(), /Keep awake turned on/);
+  assert.equal(panel.requests.length, 2);
+});
+
+test("kit-settings sends switches moved during a save together afterwards", async () => {
+  const panel = await settingsPanel();
+  panel.flip("awake", true);
+  panel.flip("toasts", false);
+  panel.flip("notes", false);
+  panel.flip("notes", true);
+  assert.equal(panel.requests.length, 2);
+  await panel.requests[1].reply(kit({ enabled: { ...kit().enabled, awake: true } }));
+  assert.deepEqual(panel.requests[2].changes, { toasts: false });
+  assert.equal(panel.node("awake").style.checked, true);
+});
+
+test("kit-settings can undo the switch that is being saved", async () => {
+  const panel = await settingsPanel();
+  panel.flip("awake", true);
+  panel.flip("awake", false);
+  assert.equal(panel.node("awake").style.checked, false);
+  await panel.requests[1].reply(kit({ enabled: { ...kit().enabled, awake: true } }));
+  assert.deepEqual(panel.requests[2].changes, { awake: false });
+});
+
+test("kit-settings returns a switch and explains when saving fails", async () => {
+  const panel = await settingsPanel();
+  panel.flip("awake", true);
+  await panel.requests[1].fail("herdr-kit: relight needs hc, jq\n");
+  assert.equal(panel.node("awake").style.checked, false);
+  assert.match(panel.footer(), /Keep awake could not be changed.*Reopen agents needs Herdr Core \(hc\) and jq/);
+  panel.flip("awake", true);
+  assert.equal(panel.requests.length, 3);
+  panel.flip("toasts", false);
+  await panel.requests[2].fail("herdr-kit: Existing or locally changed files. Review before proceeding.\n/home/x/main.js");
+  assert.match(panel.footer(), /Keep awake and Top-right notifications.*edited outside Herdr Kit:\n~\/x\/main.js/);
+  assert.equal(panel.node("toasts").style.checked, true, "a waiting switch must not stay busy");
+  assert.equal(panel.requests.length, 3);
+});
+
+test("kit-settings keeps tool-following settings on auto", async () => {
+  const panel = await settingsPanel(kit({ enabled: { ...kit().enabled, relight: false } }));
+  panel.flip("relight", true);
+  assert.deepEqual(panel.requests[1].changes, { relight: "auto" });
+  await panel.requests[1].reply(kit());
+  panel.flip("relight", false);
+  assert.deepEqual(panel.requests[2].changes, { relight: false });
+});
+
+test("kit-settings explains switches that cannot be used and lets active ones be turned off", async () => {
+  const panel = await settingsPanel(kit({
+    tools: ["hc"], enabled: { ...kit().enabled, notes: false, shortcuts: true, claude_usage: true, codex_usage: false },
+  }));
+  assert.equal(panel.node("shortcuts").style.disabled, true);
+  assert.equal(panel.node("shortcuts").style.checked, false);
+  assert.ok(panel.text().includes("Turn on Notes to use this."));
+  assert.equal(panel.node("codex_usage").style.disabled, true);
+  assert.ok(panel.text().includes("Needs Codex CLI."));
+  assert.equal(panel.node("claude_usage").style.disabled, false);
+  assert.ok(panel.text().includes("Not working: needs jq and Claude Code."));
+  panel.click("recheck");
+  assert.equal(panel.requests[1].action, "status");
+});
+
+test("kit-settings finishes saving before it closes, but stays open on an error", async () => {
+  const saved = await settingsPanel();
+  saved.flip("awake", true);
+  saved.escape();
+  assert.deepEqual(saved.env.overlays, []);
+  assert.match(saved.footer(), /closes when it is done/);
+  await saved.requests[1].reply(kit());
+  assert.deepEqual(saved.env.overlays, ["settings"]);
+  const failed = await settingsPanel();
+  failed.flip("awake", true);
+  failed.click("kit-close");
+  await failed.requests[1].fail("disk full");
+  assert.deepEqual(failed.env.overlays, []);
+  assert.match(failed.footer(), /disk full/);
+  failed.click("kit-close");
+  assert.deepEqual(failed.env.overlays, ["settings"]);
+});
+
+test("kit-settings asks before restoring and offers a retry when it cannot load", async () => {
+  const panel = await settingsPanel();
+  panel.click("page-updates");
+  assert.equal(panel.node("page-updates").style.selected, true);
+  panel.click("rollback");
+  assert.equal(panel.requests.length, 1);
+  panel.escape();
+  assert.equal(panel.node("confirm"), undefined);
+  panel.click("rollback");
+  panel.click("confirm");
+  assert.equal(panel.requests[1].action, "rollback");
+  const broken = await settingsPanel(null);
+  await broken.requests[0].fail("no such file");
+  assert.match(broken.footer(), /no such file/);
+  broken.click("retry");
+  assert.equal(broken.requests.length, 2);
+});
+
+test("kit-settings never locks itself when tools disappear", async () => {
+  const on = { claude_usage: true, tab_titles: true, apple_suggestions: true };
+  const panel = await settingsPanel(kit({
+    tools: ["codex"], config: { ...kit().config, ...on, notes: false }, enabled: { ...kit().enabled, ...on, notes: false },
+  }));
+  assert.equal(panel.node("shortcuts").style.disabled, true);
+  assert.deepEqual([panel.node("apple_suggestions").style.disabled, panel.node("apple_suggestions").style.checked], [false, true]);
+  panel.flip("claude_usage", false);
+  assert.deepEqual(panel.requests[1].changes, { claude_usage: false, tab_titles: false, apple_suggestions: false });
+});
+
+test("kit-settings keeps offering an update after a setting is saved", async () => {
+  const panel = await settingsPanel(kit({ available: "0.8.0" }));
+  panel.flip("awake", true);
+  await panel.requests[1].reply(kit());
+  panel.click("page-updates");
+  assert.ok(panel.text().includes("Version 0.8.0 is available"));
+  panel.click("update");
+  await panel.requests[2].reply(kit({ version: "0.8.0" }));
+  assert.ok(panel.text().includes("Version 0.8.0"));
+  assert.ok(!panel.text().some(text => text.includes("is available")));
+});
+
+test("kit-settings switches announce themselves and show keyboard focus", async () => {
+  const panel = await settingsPanel();
+  const { style } = panel.node("notes");
+  assert.deepEqual([style.role, style.accessibility_label, style.tab_stop], ["switch", "Notes", true]);
+  assert.equal(typeof style.focus, "function");
+});
+
+test("kit-settings names what a reset changes, asks first and leaves updates alone", async () => {
+  const panel = await settingsPanel(kit({
+    config: { notes: true, awake: false, relight: false, claude_usage: true, hybrid: true, updates: true, models: { a: "b" } },
+    defaults: { notes: true, awake: true, relight: "auto", claude_usage: false, hybrid: "auto", updates: false, models: {} },
+    enabled: { ...kit().enabled, awake: false, relight: false, claude_usage: true, hybrid: true },
+  }));
+  panel.click("reset");
+  assert.equal(panel.requests.length, 1);
+  assert.ok(panel.text().includes(
+    "Turns on Keep awake and Reopen agents. Turns off Claude usage. Your notes and update settings stay as they are."));
+  panel.escape();
+  assert.equal(panel.node("confirm"), undefined);
+  assert.deepEqual(panel.env.overlays, []);
+  panel.click("reset");
+  panel.click("confirm");
+  assert.deepEqual(panel.requests[1].changes, { awake: true, relight: "auto", claude_usage: false, hybrid: "auto" });
+  assert.equal(panel.node("claude_usage").style.checked, false);
+  const same = { notes: true, awake: true, relight: "auto", claude_usage: false, hybrid: "auto", updates: true, models: {} };
+  await panel.requests[1].reply(kit({ config: same, defaults: { ...same, updates: false },
+    enabled: { ...kit().enabled, awake: true, claude_usage: false, hybrid: true } }));
+  assert.equal(panel.node("reset").style.disabled, true);
+  assert.match(panel.footer(), /4 changes saved/);
+});
+
+test("kit-settings uses only colors Herdr accepts", async () => {
+  const panel = await settingsPanel(kit({ available: "0.8.0", paused: true }));
+  for (const page of ["features", "updates"]) {
+    panel.click(`page-${page}`);
+    for (const { style } of descendants(panel.view.render()))
+      for (const name of ["bg", "border_color", "text_color"])
+        if (style[name] !== undefined) assert.match(style[name], /^#[0-9a-f]{6}([0-9a-f]{2})?$/i);
+  }
 });

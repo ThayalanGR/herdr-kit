@@ -358,6 +358,7 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.call(KIT, "install")
         panel = self.bin / "herdr-kit"
         before = json.loads(self.call(panel, "panel", "status"))
+        self.assertEqual(before["defaults"], json.loads((ROOT / "defaults.json").read_text()))
         self.assertEqual(before["config"]["hybrid"], "auto")
         self.assertTrue(before["enabled"]["hybrid"])
         self.assertTrue({"hc", "jq", "codex", "claude"}.issubset(before["tools"]))
@@ -376,6 +377,50 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.assertEqual(reverted["config"], before["config"])
         self.assertTrue(self.notes.exists())
         self.assertFalse(json.loads(self.call(panel, "panel", "resume"))["paused"])
+
+    def test_settings_check_only_what_changed(self):
+        log = self.home / "checked"
+        launcher = self.bin / "herdr-app"
+        launcher.write_text('#!/bin/sh\n[ "$1" != --version ] || cat "$HOME/version" 2>/dev/null\n'
+                            '[ "$1" != check ] || basename "$2" >> "$HOME/checked"\n')
+        self.call(KIT, "install")
+        self.assertIn("notes", log.read_text())
+        panel = self.bin / "herdr-kit"
+
+        def apply(changes):
+            log.write_text("")
+            self.call(panel, "panel", "apply", changes)
+            return set(log.read_text().split())
+        self.assertEqual(apply('{"awake":false}'), set())
+        self.assertEqual(apply('{"awake":true}'), {"keep-awake"})
+        self.assertEqual(apply('{"notes":false}'), set())
+        self.assertEqual(apply('{"notes":true}'), {"notes", "sheet-tabs-notes"})
+        everything = {"notes", "keep-awake", "kit-settings"}
+        (self.home / "version").write_text("herdr-app 9.9")  # Herdr itself changed.
+        self.assertTrue(everything <= apply('{"toasts":false}'))
+        (self.app / "mods/sheet-tabs/sidebar.js").write_text("// changed by Herdr")
+        self.assertTrue(everything <= apply('{"tab_titles":false}'))
+        self.assertEqual(apply('{"awake":false}'), set())
+        log.write_text("")
+        self.call(KIT, "install")  # Reinstalling is the repair path.
+        self.assertIn("notes", log.read_text())
+        launcher.write_text(launcher.read_text() + '[ "$1" != check ]\n')  # Same Herdr, failing check.
+        self.call(panel, "panel", "apply", '{"awake":true}', fail=True)
+        self.assertFalse(json.loads(self.cfg.read_text())["awake"])
+
+    def test_settings_reuse_the_suggestion_helper(self):
+        built = self.home / "built"
+        swiftc = self.bin / "swiftc"
+        swiftc.write_text('#!/bin/sh\necho built >> "$HOME/built"\nfor out; do :; done\necho helper > "$out"\n')
+        swiftc.chmod(0o700)
+        self.cfg.write_text('{"apple_suggestions":true}')
+        self.call(KIT, "install")
+        panel = self.bin / "herdr-kit"
+        self.call(panel, "panel", "apply", '{"awake":false}')
+        self.assertEqual(built.read_text().split(), ["built"])
+        self.assertEqual((self.bin / "herdr-notes-suggest").read_text(), "helper\n")
+        self.call(KIT, "install")
+        self.assertEqual(built.read_text().split(), ["built"] * 2)
 
     def test_settings_reject_failed_changes(self):
         self.call(KIT, "install")

@@ -2,6 +2,7 @@
 """Install, verify and update the local Herdr customization."""
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import fcntl
 import hashlib
@@ -166,6 +167,13 @@ def host_snapshot(cfg, app):
                if (APP / name).is_file() else None for name in paths}}
 
 
+def check_mods(app, mods):
+    """Load each mod in its own checker. They mostly wait, so run several at once."""
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for _ in pool.map(lambda mod: run(app, "check", mod), mods):
+            pass
+
+
 def compatibility(old, scheduled=False):
     app = shutil.which("herdr-app")
     require(app, "Add herdr-app to PATH")
@@ -188,8 +196,7 @@ def compatibility(old, scheduled=False):
                 target.parent.mkdir(exist_ok=True)
                 target.write_bytes(base64.b64decode(record["value"][0]))
         mods = sorted(Path(tmp).iterdir())
-        for mod in mods:
-            run(app, "check", mod)
+        check_mods(app, mods)
     print("Compatibility OK:", host["herdr-app"], len(mods), "mods loaded")
 
 
@@ -205,9 +212,12 @@ def service(label, command, periodic=False):
     return plistlib.dumps(job)
 
 
-def build(cfg, stage, app, source=ROOT, dev=None):
+def build(cfg, stage, app, source=ROOT, dev=None, verified=None):
+    """Collect files to install. verified holds files already checked against this Herdr."""
+    known = dev if dev is not None else verified or {}
     files = {}
     fields = {}
+    unchecked = []
 
     def put(path, data, executable=False):
         files[path] = (data, 0o700 if executable else 0o600)
@@ -253,8 +263,8 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         require((target / "main.js").is_file() and (target / "mod.json").is_file(), f"Incomplete mod: {name}")
         staged = {p.name: pack(p.read_bytes(), 0o600) for p in target.iterdir()
                   if p.suffix in (".js", ".svg") or p.name == "mod.json"}
-        if dev is None or staged != {Path(k).name: v["value"] for k, v in dev.items() if Path(k).parent == folder}:
-            run(app, "check", target)
+        if staged != {Path(k).name: v["value"] for k, v in known.items() if Path(k).parent == folder}:
+            unchecked.append(target)
         for p in target.iterdir():
             if p.suffix in (".js", ".svg") or p.name == "mod.json":
                 put(APP / "mods" / name / p.name, p.read_bytes())
@@ -276,13 +286,18 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         mod("sheet-tabs-notes")
         if menu := notes_menu():
             mod("notes-menu", generated=menu)
-        if cfg["apple_suggestions"] and (dev is None or dev.get(str(CURRENT / "mods/notes/suggest.swift"), {}).get("value") !=
-                                         pack((source / "mods/notes/suggest.swift").read_bytes(), 0o600)):
+        same_source = known.get(str(CURRENT / "mods/notes/suggest.swift"), {}).get("value") == pack(
+            (source / "mods/notes/suggest.swift").read_bytes(), 0o600)
+        if cfg["apple_suggestions"] and (dev is None or not same_source):
             if dev is not None:
                 put(CURRENT / "mods/notes/suggest.swift", (source / "mods/notes/suggest.swift").read_bytes())
-            out = stage / "suggest"
-            run("swiftc", "-swift-version", "6", source / "mods/notes/suggest.swift", "-o", out)
-            put(BIN / "herdr-notes-suggest", out.read_bytes(), True)
+            built = known.get(str(BIN / "herdr-notes-suggest"))
+            if built and same_source:
+                put(BIN / "herdr-notes-suggest", base64.b64decode(built["value"][0]), True)
+            else:
+                out = stage / "suggest"
+                run("swiftc", "-swift-version", "6", source / "mods/notes/suggest.swift", "-o", out)
+                put(BIN / "herdr-notes-suggest", out.read_bytes(), True)
         if cfg["shortcuts"]:
             fields[APP / "keys.json"] = {"global/cmd-shift-n": "layout.toggle:notes",
                                           "global/cmd-alt-n": "sheet-tabs-notes.new"}
@@ -300,6 +315,7 @@ def build(cfg, stage, app, source=ROOT, dev=None):
         helper("lid-awake")
     if cfg["toasts"]:
         mod("toast-top")
+    check_mods(app, unchecked)
     if dev is not None:
         if cfg["hybrid"]:
             for cmd in ("hc-visible", "hc-sibling", "hc-sweep"):
@@ -589,7 +605,10 @@ def install(old, args, changes=None):
     host = host_snapshot(cfg, app)
     print(host["herdr-app"])
     with tempfile.TemporaryDirectory() as tmp:
-        files, fields = build(cfg, Path(tmp), app)
+        # A settings change reuses mods already checked with this Herdr. Installs and updates check everything.
+        checked = old.get("host", {})
+        same_host = args.action == "panel" and all(checked.get(k) == host[k] for k in checked.keys() & host.keys())
+        files, fields = build(cfg, Path(tmp), app, verified=old["files"] if same_host else None)
         new = {"version": VERSION, "host": host, "features": cfg, "config": desired,
                "files": {str(p): {"value": pack(*v)} for p, v in files.items()},
                "fields": {str(p): {k: {"value": v} for k, v in d.items()} for p, d in fields.items()}}
@@ -761,8 +780,9 @@ def panel(args):
     state = read(STATE)
     user = read(CONFIG, {})
     require(isinstance(user, dict), "Expected an object in config.json")
-    config = {**read(ROOT / "defaults.json"), **user}
-    print(json.dumps(dict(version=state["version"], development=DEV.exists(), config=config, enabled=state["features"],
+    defaults = read(ROOT / "defaults.json")
+    config = {**defaults, **user}
+    print(json.dumps(dict(version=state["version"], development=DEV.exists(), config=config, defaults=defaults, enabled=state["features"],
                           tools=available_tools(), available=available, paused=(DATA / "paused").exists(), rollback=PREVIOUS.is_file(),
                           trusted=all((CONFIG.parent / key).is_file() for key in ("origin", "allowed_signers")),
                           message=messages[action])))

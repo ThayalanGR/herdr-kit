@@ -44,7 +44,13 @@ For an existing customization, run `./herdr-kit plan` first. Review `./herdr-kit
 
 ## Settings
 
-Click the stacked layers icon at the bottom right of the Herdr Kit layout, or open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Review missing tools under Features, install what you need, then choose **Reload status** and apply your changes. The panel checks dependencies and existing files before saving. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
+Click the stacked layers icon at the bottom right of the Herdr Kit layout, or open the command palette (⌘⇧P) and choose **Herdr Kit Settings**. Switches save as soon as you change them, and the bottom of the panel confirms each change. If a change cannot be saved, the switch moves back and the panel says why. A feature that needs a missing tool names it. Install the tool, then choose **Check again**. Switching Notes off preserves your notes. The Notes gear still controls writing preferences.
+
+Codex usage, Hybrid handoffs and Reopen agents follow your installed tools when on. The Kit looks for those tools again each time you change a setting or update.
+
+**Reset to defaults** at the bottom of Features returns every feature to its original setting. It lists what will change and asks first. Your notes, model choices and update settings stay as they are.
+
+**Restore** under Updates undoes only your most recent change or update and pauses automatic updates.
 
 Claude and Codex share the status bar. When space is tight, the meters hide countdowns and secondary details first. Click either meter to see the full breakdown.
 
