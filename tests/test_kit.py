@@ -27,6 +27,12 @@ class KitTest(unittest.TestCase):
             path = self.bin / exe
             path.write_text('#!/bin/sh\nexit 0\n')
             path.chmod(0o700)
+        # Never reach the real launchd. Keep one marker per loaded label.
+        (self.home / "loaded").mkdir()
+        ctl = self.bin / "launchctl"
+        ctl.write_text('#!/bin/sh\ncd "$HOME/loaded" || exit 1\ncase "$1" in print) test -e "${2##*/}";; '
+                       'bootstrap) touch "$(basename "$3" .plist)";; bootout) unlink "${2##*/}";; *) exit 2;; esac\n')
+        ctl.chmod(0o700)
         (self.app / "layouts").mkdir(parents=True)
         (self.app / "layouts/main.json").write_text(json.dumps({"id": "root", "children": [
             {"id": "tabs", "content": {"mod": "sheet-tabs"}},
@@ -89,9 +95,6 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.call("node", "-e", script)
 
     def test_local_development(self):
-        ctl = self.bin / "launchctl"
-        ctl.write_text('#!/bin/sh\ncase "$1" in print) test -e "$HOME/active";; bootstrap) touch "$HOME/active";; bootout) unlink "$HOME/active";; esac\n')
-        ctl.chmod(0o700)
         self.call(KIT, "install")
         data = self.home / ".local/share/herdr-kit"
         before = (data / "state.json").read_bytes()
@@ -323,22 +326,19 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new"}})
 
     def test_relight_service(self):
-        ctl = self.bin / "launchctl"
-        ctl.write_text('#!/bin/sh\necho "$@" >> "$HOME/launchctl.log"\n[ "$1" != print ]\n')
-        ctl.chmod(0o700)
         job = self.home / "Library/LaunchAgents/local.herdr-kit.relight.plist"
+        loaded = self.home / "loaded/local.herdr-kit.relight"
         data = self.home / ".local/share/herdr-kit"
-        self.call(KIT, "install")
-        self.assertFalse(job.exists())
-        self.assertIn("Kit Settings", self.call(KIT, "relight", fail=True))
+        self.call(KIT, "install")  # On by default when hc is present.
+        self.assertTrue(loaded.exists())
         panel = self.bin / "herdr-kit"
-        self.call(panel, "panel", "apply", '{"relight":true}')
+        status = json.loads(self.call(panel, "panel", "status"))
+        self.assertEqual((status["config"]["relight"], status["enabled"]["relight"]), ("auto", True))
         spec = plistlib.loads(job.read_bytes())
         self.assertEqual(spec["ProgramArguments"][1:], [str(data / "current/bin/hc-relight"), "record"])
         self.assertNotIn("KeepAlive", spec)
         self.assertTrue(os.access(spec["ProgramArguments"][1], os.X_OK))
         self.assertTrue(spec["WatchPaths"][0].startswith(str(self.home)))
-        self.assertIn("bootstrap", (self.home / "launchctl.log").read_text())
         (self.bin / "hc").write_text("#!/bin/sh\necho '{\"terminals\":[]}'\n")
         self.assertIn("Nothing to reopen", self.call(panel, "relight", "status"))
         self.assertIn("Use relight", self.call(panel, "relight", "update", fail=True))
@@ -347,7 +347,11 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.call(panel, "install")
         self.assertTrue(store.exists())
         self.call(panel, "panel", "apply", '{"relight":false}')
-        self.assertFalse(store.exists() or job.exists())
+        self.assertFalse(store.exists() or job.exists() or loaded.exists())
+        self.assertIn("Kit Settings", self.call(panel, "relight", fail=True))
+        self.call(panel, "panel", "apply", '{"relight":"auto"}')
+        self.call(panel, "uninstall")
+        self.assertFalse(job.exists() or loaded.exists())
 
     def test_settings_panel(self):
         self.cfg.write_text('{"models":{"codex-lead":"custom"}}')

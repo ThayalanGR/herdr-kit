@@ -31,9 +31,16 @@ ln -s "$herdr_app" "$(dirname "$kit")/herdr-app"
 
 cat > "$(dirname "$kit")/launchctl" <<'SH'
 #!/bin/sh
-echo 'upgrade-macos: unexpected launchctl call' >&2
-touch "$TMPDIR/launchctl-called"
-exit 1
+# Stand in for launchd. The upgrade turns on relight and nothing else.
+label=${2##*/}
+[ "$1" != bootstrap ] || label=$(basename "$3" .plist)
+[ "$label" = local.herdr-kit.relight ] || touch "$TMPDIR/launchctl-unexpected"
+case "$1" in
+  print) test -e "$TMPDIR/relight-loaded" ;;
+  bootstrap) touch "$TMPDIR/relight-loaded" ;;
+  bootout) rm "$TMPDIR/relight-loaded" ;;
+  *) touch "$TMPDIR/launchctl-unexpected"; exit 1 ;;
+esac
 SH
 chmod +x "$(dirname "$kit")/launchctl"
 
@@ -97,6 +104,8 @@ cmp "$data/state.json" "$scratch/installed.json"
 isolated "$kit" panel update > "$scratch/updated.json"
 [[ $(cat "$data/current/VERSION") == "$candidate" ]] || fail "Update did not deploy $tag."
 cmp "$scratch/candidate-kit" "$data/current/herdr-kit"
+agent="$test_home/Library/LaunchAgents/local.herdr-kit.relight.plist"
+[[ -s "$agent" && -e "$scratch/tmp/relight-loaded" ]] || fail "Update did not turn on relight."
 for role in codex-implementer codex-reviewer codex-lead; do
   grep -q '^command: .* --dangerously-bypass-approvals-and-sandbox ' "$templates/$role.md" || fail "Missing full access for $role."
 done
@@ -159,6 +168,6 @@ for phase, keys, settings in (
     if json.loads(settings.read_text())["zoom"] != 1:
         sys.exit(f"{phase} changed the existing zoom setting.")
 PY
-[[ ! -e "$scratch/tmp/launchctl-called" && ! -e "$test_home/Library/LaunchAgents" ]] ||
-  fail "The smoke test attempted to manage LaunchAgents."
+[[ ! -e "$scratch/tmp/launchctl-unexpected" ]] || fail "The smoke test attempted to manage another service."
+[[ ! -e "$agent" && ! -e "$scratch/tmp/relight-loaded" ]] || fail "Rollback left the relight service."
 echo "macOS upgrade smoke test passed (0.2.1 -> $candidate -> 0.2.1)."

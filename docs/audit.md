@@ -13,7 +13,7 @@ Scope covers the desktop layout, cloned views, widgets, local helpers, Claude ho
 | Medium | Polling and terminal context can waste resources or expose content. | Skip hidden usage polls. Retain five-minute caches and failure backoff. Disable screen context, Keychain-backed usage, title hooks and cloud suggestions by default. |
 | Medium | An expired sleep helper could leave a stale PID. | Check the process name before stopping caffeinate. Lid mode still needs deliberate reversal. |
 | Medium | The bridge previously removed a socket on any connection failure. | Reject unexpected paths and remove only refused stale sockets. Never replace another running bridge. |
-| Medium | Reopening agents after a restart could raise permissions, duplicate a live conversation or type into a shell in use. | Opt in and run by hand. Reuse the recorded access level, require an exact conversation ID, check for live copies and send only to an idle restored shell. |
+| Medium | Reopening agents after a restart could raise permissions, duplicate a live conversation or type into a shell in use. | Record conversation IDs only and reopen by hand. Reuse the recorded access level, require an exact conversation ID, check for live copies and send only to an idle restored shell. |
 | Medium | A global installer could conflate work and personal Git identities. | Installer does not configure Git accounts, shells or credentials. Maintainer identity belongs only to the project checkout. |
 
 ## Remaining work before a broad rollout
