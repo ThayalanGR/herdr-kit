@@ -29,6 +29,6 @@ Use a disposable note. Test Return, list indentation, keyboard focus, VoiceOver 
 
 1. Use the same Kit revision and record the macOS version, architecture, Python version and `herdr-app --version`. Prefer a fresh test account with stock Herdr settings.
 2. Run the checks above. Record their exit status and the first failing step if either fails.
-3. For a separate desktop check in the test account, run `./install.command` and select **Herdr Kit** in the layout switcher. Open Kit Settings from the command palette. Apply a Notes change and verify the layout and shortcuts update. Roll back and verify Notes and its shortcuts return. Switch back to the stock layout and run `herdr-kit uninstall`.
+3. For a separate desktop check in the test account, run `./install.command` and select **Herdr Kit** in the layout switcher. Open Kit Settings from the command palette. Turn Notes off. Check that the switch moves at once, the footer shows progress and then confirms, and the layout and shortcuts update. Under Updates choose **Restore** and verify Notes and its shortcuts return. Reach every control with Tab and close the panel with Escape. Switch back to the stock layout and run `herdr-kit uninstall`.
 
 Record desktop results separately. The scripted smoke check covers the initial mod load and local lifecycle. Signed update and launchd coverage are separate release checks.
