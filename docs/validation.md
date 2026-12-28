@@ -5,6 +5,7 @@ Run these checks from the Kit checkout on macOS. Use Python 3.9 or later, the He
 ```sh
 bash tests/check.sh
 bash tests/smoke-macos.sh
+bash tests/relight-macos.sh
 git diff --check
 ```
 
@@ -15,6 +16,8 @@ The [upgrade smoke test](../tests/README.md) uses the local v0.2.1 tag and the c
 Pass a stock config directory as the first argument if it lives outside `~/.config/herdr-app` and `HERDR_APP_HOME`. The smoke script copies the stock main layout and three sheet-tabs assets into a temporary home. It uses the real Herdr mod loader without opening a window. Usage commands are stubbed so both meters load without account access. Scheduled jobs are disabled. The temporary home is removed on exit.
 
 Expect `macOS smoke test passed.` The check covers plan, install, idempotent reinstall, the Kit Settings manifest, panel apply, rollback and uninstall. It verifies that uninstall removes managed files and preserves the stock assets, unrelated preferences and a synthetic note.
+
+`relight-macos.sh` needs hc and jq. It stops the terminal holder of a disposable Core in a temporary home, then reopens stand-in agents in the restored tabs. No provider is contacted and your own Core is untouched. A real Mac restart remains a manual check.
 
 ## Desktop and resource checks
 

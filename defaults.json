@@ -9,6 +9,7 @@
   "hybrid": "auto",
   "bridge": false,
   "tab_titles": false,
+  "relight": false,
   "models": {},
   "updates": false
 }

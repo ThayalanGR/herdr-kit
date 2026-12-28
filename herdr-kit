@@ -70,7 +70,7 @@ def options(user=None):
         else:
             require(isinstance(v, bool) or defaults[k] == v == "auto", f"Invalid option {k}")
     for key, programs in (("codex_usage", ["codex"]), ("claude_usage", ["jq", "claude"]),
-                          ("hybrid", ["hc", "jq"]), ("bridge", ["hc"])):
+                          ("hybrid", ["hc", "jq"]), ("bridge", ["hc"]), ("relight", ["hc"])):
         missing = [x for x in programs if not shutil.which(x)]
         if cfg[key] == "auto":
             cfg[key] = not missing
@@ -333,6 +333,14 @@ def build(cfg, stage, app, source=ROOT, dev=None):
                 "Configure a trusted update source first")
         label = "local.herdr-kit.update"
         put(agents / (label + ".plist"), service(label, [BIN / NAME, "update"], True))
+    if cfg["relight"]:
+        label = "local.herdr-kit.relight"
+        job = plistlib.loads(service(label, [sys.executable, CURRENT / "bin/hc-relight", "record"]))
+        del job["KeepAlive"]
+        # Core rewrites this file as agents start and stop. The interval covers missed events.
+        job.update(WatchPaths=[str(HOME / ".local/state/herdr-core/default/terminals.json")],
+                   StartInterval=300, ThrottleInterval=30, ProcessType="Background")
+        put(agents / (label + ".plist"), plistlib.dumps(job))
     if cfg["hybrid"]:
         for cmd in ("hc-visible", "hc-sibling", "hc-sweep"):
             helper(cmd)
@@ -501,6 +509,10 @@ def transition(old, new, preview=False, adopt=False, uninstall=False, settings=N
     if development:
         print("Live reload active." if "source" in new else "Restored installed release.")
         return
+    if not new.get("features", {}).get("relight"):
+        # Without the recorder these conversations would go stale.
+        for name in ("relight.json", "relight.lock"):
+            (DATA / name).unlink(missing_ok=True)
     print("Removed managed files." if uninstall else f"Installed Herdr Kit {new['version']}.")
 
 
@@ -778,7 +790,7 @@ def desktop_updates():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["dev", "plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume", "panel"])
+    parser.add_argument("action", choices=["dev", "plan", "install", "doctor", "rollback", "uninstall", "update", "check", "trust", "resume", "relight", "panel"])
     parser.add_argument("operation", nargs="?", choices=["start", "sync", "stop", "status", "apply", "check", "update", "rollback", "resume"])
     parser.add_argument("changes", nargs="?", default="{}")
     parser.add_argument("--ota", action="store_true", help="Enable daily signed updates from a release package")
@@ -789,6 +801,11 @@ def main():
     os.umask(0o077)
     if args.action == "panel":
         return panel(args)
+    if args.action == "relight":
+        require(args.operation in (None, "status"), "Use relight or relight status")
+        require(read(STATE, {}).get("features", {}).get("relight"),
+                "Turn on Reopen agents in Kit Settings first, before the next restart")
+        sys.exit(subprocess.run([sys.executable, ROOT / "bin/hc-relight", args.operation or "open"]).returncode)
     if args.action != "dev":
         require(not args.operation, "Unexpected extra arguments")
     if args.action in ("plan", "install", "trust") or args.ota:
@@ -834,7 +851,7 @@ def main():
             print("Installed", old.get("version", "none"))
             print("Configuration", options())
             print("Scheduled updates paused", (DATA / "paused").exists())
-            for label in ("local.herdr-kit.bridge", "local.herdr-kit.update", "local.herdr-kit.dev"):
+            for label in ("local.herdr-kit.bridge", "local.herdr-kit.update", "local.herdr-kit.relight", "local.herdr-kit.dev"):
                 if (HOME / "Library/LaunchAgents" / (label + ".plist")).exists():
                     status = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

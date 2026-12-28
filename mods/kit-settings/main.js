@@ -14,6 +14,7 @@ const FEATURES = [
     ["claude_usage", "Claude usage", "Show Claude Code plan limits using your signed-in account."],
     ["hybrid", "Hybrid handoffs", "Install handoff skills and templates for detected coding agents.", true],
     ["tab_titles", "Claude tab titles", "Let Claude Code hooks rename the active tab."],
+    ["relight", "Reopen agents", "Remember agent tabs so herdr-kit relight can resume them after a restart."],
   ]],
   ["Integrations", [
     ["apple_suggestions", "Apple Intelligence suggestions", "Requires Apple Intelligence and a compatible macOS SDK."],
@@ -26,6 +27,7 @@ const REQUIREMENTS = {
   claude_usage: ["jq", "claude"],
   hybrid: ["hc", "jq"],
   tab_titles: ["hc", "jq"],
+  relight: ["hc"],
   apple_suggestions: ["swiftc"],
   bridge: ["hc"],
 };

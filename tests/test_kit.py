@@ -322,6 +322,33 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.assertFalse((self.home / ".local/share/herdr-kit/state.json").exists())
         self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new"}})
 
+    def test_relight_service(self):
+        ctl = self.bin / "launchctl"
+        ctl.write_text('#!/bin/sh\necho "$@" >> "$HOME/launchctl.log"\n[ "$1" != print ]\n')
+        ctl.chmod(0o700)
+        job = self.home / "Library/LaunchAgents/local.herdr-kit.relight.plist"
+        data = self.home / ".local/share/herdr-kit"
+        self.call(KIT, "install")
+        self.assertFalse(job.exists())
+        self.assertIn("Kit Settings", self.call(KIT, "relight", fail=True))
+        panel = self.bin / "herdr-kit"
+        self.call(panel, "panel", "apply", '{"relight":true}')
+        spec = plistlib.loads(job.read_bytes())
+        self.assertEqual(spec["ProgramArguments"][1:], [str(data / "current/bin/hc-relight"), "record"])
+        self.assertNotIn("KeepAlive", spec)
+        self.assertTrue(os.access(spec["ProgramArguments"][1], os.X_OK))
+        self.assertTrue(spec["WatchPaths"][0].startswith(str(self.home)))
+        self.assertIn("bootstrap", (self.home / "launchctl.log").read_text())
+        (self.bin / "hc").write_text("#!/bin/sh\necho '{\"terminals\":[]}'\n")
+        self.assertIn("Nothing to reopen", self.call(panel, "relight", "status"))
+        self.assertIn("Use relight", self.call(panel, "relight", "update", fail=True))
+        store = data / "relight.json"
+        store.write_text("{}")
+        self.call(panel, "install")
+        self.assertTrue(store.exists())
+        self.call(panel, "panel", "apply", '{"relight":false}')
+        self.assertFalse(store.exists() or job.exists())
+
     def test_settings_panel(self):
         self.cfg.write_text('{"models":{"codex-lead":"custom"}}')
         self.call(KIT, "install")
