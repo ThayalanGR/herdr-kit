@@ -24,7 +24,7 @@ Notes passes editor requests through private temporary directories. A later requ
 
 ## Reopen agents after a restart
 
-Herdr Core restarts a lost program only if it registered a resume command. Claude Code does not. Codex withholds it from sessions with full disk access. With `relight` on, `local.herdr-kit.relight` records the conversation open in each terminal when Core's state changes, at most every 30 seconds, and every five minutes. It never starts a stopped Core.
+Herdr Core restarts a lost program only if it registered a resume command. Claude Code does not. Codex withholds it from sessions with full disk access. With `relight` on, the default when hc is installed, `local.herdr-kit.relight` records the conversation open in each terminal when Core's state changes, at most every 30 seconds, and every five minutes. It never starts a stopped Core.
 
 - `~/.local/share/herdr-kit/relight.json` holds terminal and conversation IDs, folders and whether the agent had full access. No prompts, titles or transcripts. Turning the feature off, rolling back to a version without it or uninstalling deletes the file.
 - Claude Code conversations come from `~/.claude/sessions`. Codex conversations come from the writer lock held by the process, read with `lsof`. An unproven conversation is not recorded. Custom `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HC_SESSION` and remote machines are unsupported.

@@ -804,7 +804,7 @@ def main():
     if args.action == "relight":
         require(args.operation in (None, "status"), "Use relight or relight status")
         require(read(STATE, {}).get("features", {}).get("relight"),
-                "Turn on Reopen agents in Kit Settings first, before the next restart")
+                "Reopen agents is off. Turn it on in Kit Settings before the next restart")
         sys.exit(subprocess.run([sys.executable, ROOT / "bin/hc-relight", args.operation or "open"]).returncode)
     if args.action != "dev":
         require(not args.operation, "Unexpected extra arguments")

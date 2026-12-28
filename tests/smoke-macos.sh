@@ -39,7 +39,7 @@ for asset in "${stock_assets[@]}"; do
 done
 printf '%s\n' '{"global":{"cmd-t":"tab.new"}}' > "$app/keys.json"
 printf '%s\n' '{"zoom":1}' > "$app/settings.json"
-printf '%s\n' '{"apple_suggestions":false,"claude_usage":true,"codex_usage":true,"hybrid":false,"bridge":false,"tab_titles":false,"updates":false}' > "$config"
+printf '%s\n' '{"apple_suggestions":false,"claude_usage":true,"codex_usage":true,"hybrid":false,"bridge":false,"tab_titles":false,"relight":false,"updates":false}' > "$config"
 cp "$config" "$scratch/config.json"
 
 isolated() {
