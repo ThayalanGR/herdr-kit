@@ -64,6 +64,17 @@ For an independent interactive tab use `hc-visible --sibling claude "Research" .
 
 With Hybrid enabled, run `hc-visible --handoff review . "Review the current changes"` inside a Herdr terminal. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
 
+## Reopen agents after a restart
+
+Herdr restores lost terminals after a Mac restart, but Claude Code and full-access Codex come back as empty shells. Turn on **Reopen agents** in Kit Settings before you need it. Then after a restart, run this in any Herdr terminal:
+
+```sh
+herdr-kit relight status    # preview
+herdr-kit relight           # resume each conversation in its original tab
+```
+
+Agents reopen with the access they had before, **including full access**, and wait for you. No prompts are sent. Tabs you are using, conversations open elsewhere and closed agents are left alone. See [how it works](docs/operations.md#reopen-agents-after-a-restart).
+
 ## Options
 
 Put overrides in `~/.config/herdr-kit/config.json` and run `herdr-kit install`. See [defaults.json](defaults.json). To disable Hybrid and enable Claude plan data, use
@@ -83,6 +94,7 @@ Put overrides in `~/.config/herdr-kit/config.json` and run `herdr-kit install`. 
 | hybrid | auto | Requires hc and jq. Installs templates and skills for detected CLIs. No workers run at install. |
 | bridge | off | Launches a local protocol 22 adapter for legacy clients. See [operations](docs/operations.md). |
 | tab_titles | off | Adds Claude hooks that can rename a tab and its single-tab space. |
+| relight | off | Runs a small background job that remembers which Claude or Codex conversation is open in each Herdr tab. Requires hc. |
 | updates | off | Opt in with the release installer. Requires a pinned public key and source. |
 
 Auto options accept true or false. Set `models` to a map of template names to locally supported model IDs. An empty map uses CLI defaults. Notes suggestions have separate controls under the Notes gear. Start with local matches. Selecting a cloud provider sends nearby text to its CLI. Terminal excerpts are off by default.

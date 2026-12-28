@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Reopen the coding agents Herdr lost in a restart, each in its own tab.
+
+Herdr Core restores a lost terminal as a shell unless the program registered a
+resume command. Claude Code has none and Codex withholds it with full access.
+"record" remembers which conversation runs in each terminal, "status" previews
+and "open" resumes them. Conversation IDs only. No prompts are sent.
+"""
+import argparse
+import fcntl
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+loader = SourceFileLoader("hc_sibling", str(Path(__file__).resolve().with_name("hc-sibling")))
+sibling = module_from_spec(spec_from_loader(loader.name, loader))
+loader.exec_module(sibling)
+FLAGS, call, require = sibling.FLAGS, sibling.call, sibling.require
+
+HOME = Path.home()
+DATA = HOME / ".local/share/herdr-kit"
+STORE = DATA / "relight.json"
+UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+APPS = {"claude-code": "claude", "codex": "codex"}
+SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "nu"}
+FULL = {flag for flags in FLAGS.values() for flag in flags if flag != "--no-daemon"} | {"--yolo"}
+# Launch options that do not affect access. A conversation keeps its own model.
+KNOWN = FULL | {"--no-daemon", "--resume", "-r", "--continue", "--last", "--model", "-m"}
+HARMLESS = ("check_for_update_on_startup=", "model_reasoning_effort=")
+KEEP = 7 * 86400  # Seconds to offer a lost conversation.
+SETTLE = 60  # Seconds an agent must be gone from a surviving shell to count as closed.
+STARTUP = float(os.environ.get("HERDR_KIT_RELIGHT_WAIT", 30))
+
+
+def tool(*args):
+    """Best effort. lsof exits 1 if any one process has already gone."""
+    return subprocess.run(args, capture_output=True, text=True, timeout=12,
+                          env={**os.environ, "TZ": "UTC", "LC_ALL": "C"}).stdout
+
+
+def core_running():
+    # Any hc command starts a stopped core. A background job must never do that.
+    session = os.environ.get("HC_SESSION", "default")
+    path = os.environ.get("HC_SOCKET") or HOME / f".local/state/herdr-core/{session}/{session}.sock"
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(2)
+        try:
+            probe.connect(str(path))
+        except OSError:
+            return False
+    return True
+
+
+def terminals(wait=0):
+    """Live local terminals. The root process identifies one run of a terminal."""
+    found, pending = {}, False
+    for item in json.loads(call("hc", "ls"))["terminals"]:
+        if item["state"] != "live" or not re.fullmatch(r"t[0-9a-z]+", item["address"]):
+            continue
+        try:
+            live = json.loads(call("hc", "get", item["address"]))
+        except ValueError:
+            continue  # Closed since the listing.
+        if live["state"] == "live":
+            if live.get("pid"):
+                found[live["address"]] = live
+            else:
+                pending = True
+    pids = {t["pid"] for t in found.values()} | {
+        t["foreground"]["pid"] for t in found.values() if t.get("foreground")}
+    started = {}
+    if pids:
+        for line in tool("ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, sorted(pids)))).splitlines():
+            pid, *when = line.split()
+            started[int(pid)] = " ".join(when)
+    for t in found.values():
+        t["root"] = f'{t["pid"]} {started[t["pid"]]}' if t["pid"] in started else None
+        pending = pending or not t["root"] or not t.get("foreground")
+        t["started"] = started.get((t.get("foreground") or {}).get("pid"))
+    if pending and wait > 0:
+        # Core notices a lost terminal and restores it after a short delay.
+        time.sleep(.5)
+        return terminals(wait - .5)
+    return found
+
+
+def codex_threads(pids):
+    """Codex holds one writer lock for every conversation it has open."""
+    threads, pid = {}, None
+    if pids:
+        for line in tool("lsof", "-nPw", "-a", "-p", ",".join(map(str, pids)), "-d", "0-1023", "-Fn").splitlines():
+            if line[0] == "p":
+                pid = int(line[1:])
+            elif match := re.fullmatch(rf"n{re.escape(str(HOME.resolve()))}/\.codex/thread-writer-locks/({UUID})\.lock", line):
+                threads.setdefault(pid, set()).add(match[1])
+    return threads
+
+
+def claude_session(pid, started):
+    try:
+        info = json.loads((HOME / f".claude/sessions/{pid}.json").read_bytes())
+    except (OSError, ValueError):
+        return None
+    # A leftover file can belong to an earlier process with the same ID.
+    if not started or " ".join(str(info.get("procStart")).split()) != started:
+        return None
+    return info if re.fullmatch(UUID, str(info.get("sessionId"))) else None
+
+
+def custom(provider, argv):
+    """Whether an agent had options, such as a sandbox or tool limits, that a restart would lose."""
+    values = iter(argv[1:])
+    for arg in values:
+        if provider == "codex" and arg in ("-c", "--config"):
+            if not next(values, "").startswith(HARMLESS):
+                return True
+        elif provider == "claude" and arg == "-c":
+            continue
+        elif arg.startswith("-") and arg.split("=")[0] not in KNOWN:
+            return True
+    return False
+
+
+def identify(live, before, threads):
+    """The conversation open in a terminal, or None when it cannot be proven."""
+    provider = APPS.get((live.get("status") or {}).get("app"))
+    front = live.get("foreground") or {}
+    argv = front.get("argv") or []
+    if not provider or not argv or not live["root"]:
+        return None
+    cwd = front.get("cwd")
+    if provider == "claude":
+        info = claude_session(front["pid"], live["started"])
+        session, cwd = (info["sessionId"], info.get("cwd") or cwd) if info else (None, None)
+    else:
+        held = threads.get(front["pid"], set())
+        # Subagents hold locks too. Prefer the conversation already known for this tab.
+        known = [s for s in [*argv, (before or {}).get("session")] if s in held]
+        session = next(iter(held)) if len(held) == 1 else known[0] if known else None
+    if not session or not cwd:
+        return None
+    return {"provider": provider, "session": session, "cwd": cwd, "full": bool(FULL & set(argv)), "custom": custom(provider, argv),
+            "root": live["root"], "created": live["created_ms"]}
+
+
+def load():
+    try:
+        store = json.loads(STORE.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    return store if isinstance(store, dict) else {}
+
+
+def save(store):
+    with tempfile.NamedTemporaryFile("w", dir=DATA, prefix=".relight-", delete=False) as out:
+        json.dump(store, out, indent=1)
+    try:
+        os.replace(out.name, STORE)
+    finally:
+        Path(out.name).unlink(missing_ok=True)
+
+
+def record():
+    if not core_running():
+        return
+    store = load()
+    now = int(time.time())
+    live = terminals()
+    threads = codex_threads(sorted(t["foreground"]["pid"] for t in live.values()
+                                   if (t.get("status") or {}).get("app") == "codex" and t.get("foreground")))
+    new = {}
+    for address, entry in store.items():
+        t = live.get(address)
+        if not t:
+            # Core lists a lost terminal again once it has recovered it.
+            gone = entry.get("gone", now)
+            if now - gone < KEEP:
+                new[address] = {**entry, "gone": gone}
+            continue
+        entry = {k: v for k, v in entry.items() if k != "gone"}
+        if entry["created"] != t["created_ms"]:
+            continue
+        if entry["root"] == t["root"] and not t.get("status"):
+            # Agents also stop first during a shutdown. Only a shell that outlives
+            # its agent proves the user closed it.
+            entry.setdefault("ended", now)
+            if now - entry["ended"] >= SETTLE:
+                continue
+        elif t["root"] and entry["root"] != t["root"]:
+            entry.setdefault("lost", now)
+            if now - entry["lost"] >= KEEP:
+                continue
+        new[address] = entry
+    for address, t in live.items():
+        if found := identify(t, store.get(address), threads):
+            # A conversation continued in another tab no longer belongs to its old one.
+            new = {k: v for k, v in new.items() if v["session"] != found["session"]}
+            new[address] = found
+    if new != store:
+        save(new)
+
+
+def command(entry):
+    provider, session = entry["provider"], entry["session"]
+    require(provider in FLAGS and re.fullmatch(UUID, session), "Unexpected saved conversation")
+    exe = shutil.which(provider)
+    require(exe and os.path.isabs(exe), f"cannot locate {provider}")
+    # Never grant more access than the lost agent had.
+    argv = [exe, *(f for f in FLAGS[provider] if entry["full"] or f not in FULL)]
+    if provider == "claude":
+        return [*argv, "--resume", session]
+    # An update prompt would hold up the tab.
+    return [*argv, "-c", "check_for_update_on_startup=false", "resume", session]
+
+
+def saved(entry):
+    if entry["provider"] == "claude":
+        return any((HOME / ".claude/projects").glob(f'*/{entry["session"]}.jsonl'))
+    return any((HOME / ".codex/sessions").glob(f'*/*/*/rollout-*{entry["session"]}*'))
+
+
+def open_elsewhere():
+    """Conversations open in any Claude or Codex process on this Mac."""
+    claude = {}
+    for path in (HOME / ".claude/sessions").glob("*.json"):
+        if path.stem.isdigit():
+            claude[path.stem] = None
+    if claude:
+        for line in tool("ps", "-o", "pid=,lstart=", "-p", ",".join(claude)).splitlines():
+            pid, *when = line.split()
+            claude[pid] = " ".join(when)
+    found = {info["sessionId"] for pid, when in claude.items() if (info := claude_session(pid, when))}
+    pids = [int(line.split()[0]) for line in tool("ps", "-axo", "pid=,comm=").splitlines()
+            if line.rstrip().endswith("codex")]
+    return found.union(*codex_threads(pids).values())
+
+
+def lost(store, live):
+    """Terminals recovered as an idle shell since their agent was last seen."""
+    result = []
+    busy = open_elsewhere() if store else set()
+    for address, entry in sorted(store.items(), key=lambda pair: pair[1]["created"]):
+        t = live.get(address)
+        if not t or t["created_ms"] != entry["created"] or t["root"] in (None, entry["root"]) or t.get("status"):
+            continue
+        front = t.get("foreground") or {}
+        name = Path((front.get("argv") or ["?"])[0]).name.lstrip("-")
+        here = address == os.environ.get("HC_TERMINAL_ID")
+        if not here and (front.get("pid") != t["pid"] or name not in SHELLS):
+            reason = f"busy running {name}"
+        elif entry["session"] in busy:
+            reason = "already open elsewhere"
+        elif entry["custom"]:
+            reason = "started with custom options. Resume it by hand"
+        elif not saved(entry):
+            reason = "no saved conversation"
+        elif not Path(entry["cwd"]).is_dir():
+            reason = "folder is missing"
+        else:
+            reason = None
+            busy.add(entry["session"])
+        result.append((address, entry, t, here, reason))
+    return result
+
+
+def line_for(entry, live):
+    argv = shlex.join(command(entry))
+    folder = (live.get("foreground") or {}).get("cwd") or live["cwd"]
+    if Path(folder).resolve() == Path(entry["cwd"]).resolve():
+        return argv
+    # Claude looks for a conversation under the folder it started in.
+    return f'cd {shlex.quote(entry["cwd"])} && {argv}'
+
+
+def reopen(address, entry, live):
+    current = json.loads(call("hc", "get", address))
+    front = current.get("foreground") or {}
+    require(current["state"] == "live" and current["pid"] == live["pid"] == front.get("pid")
+            and not current.get("status"), "tab changed. Nothing sent")
+    require(entry["session"] not in open_elsewhere(), "already open elsewhere. Nothing sent")
+    call("hc", "keys", address, "ctrl+c")  # Clear a half-typed command, including an open quote.
+    call("hc", "send", address, line_for(entry, live))
+    expected = command(entry)[1:]  # An npm install runs under node, so compare from the end.
+    deadline = time.monotonic() + STARTUP
+    while True:
+        current = json.loads(call("hc", "get", address))
+        status = current.get("status") or {}
+        actual = (current.get("foreground") or {}).get("argv") or []
+        if APPS.get(status.get("app")) == entry["provider"] and actual[-len(expected):] == expected:
+            require(status.get("state") not in ("blocked", "error"), "needs your attention. Check the tab")
+            return
+        require(time.monotonic() < deadline, "startup unconfirmed. Check the tab for a prompt")
+        time.sleep(.3)
+
+
+def relight(preview):
+    store = load()
+    failed = opened = 0
+    found = lost(store, terminals(wait=10))
+    for address, entry, live, here, reason in found:
+        where = (live.get("labels") or {}).get("where") or address
+        label = f'{where} ({address}) {entry["provider"]} {entry["session"][:8]}'
+        if reason:
+            print(f"Skipped {label}: {reason}.")
+        elif here:
+            print(f"This tab: {label}. Run\n  {line_for(entry, live)}")
+        elif preview:
+            print(f'Ready {label}{" with full access" if entry["full"] else ""}')
+        else:
+            try:
+                reopen(address, entry, live)
+                opened += 1
+                print(f"Opened {label}", flush=True)
+            except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+                failed += 1
+                reason = "Herdr timed out. Check the tab" if isinstance(error, subprocess.TimeoutExpired) else error
+                print(f"Stopped at {label}: {reason}.", file=sys.stderr, flush=True)
+    if not found:
+        print(f"Nothing to reopen. Tracking {len(store)} agent tab{'' if len(store) == 1 else 's'}.")
+    elif not preview:
+        print(f"Reopened {opened}. No prompts were sent.")
+    return 1 if failed else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=["open", "status", "record"])
+    action = parser.parse_args().action
+    os.umask(0o077)
+    require(DATA.is_dir(), "Install Herdr Kit first")
+    with (DATA / "relight.lock").open("a") as guard:
+        try:
+            # A skipped recording is retried by the next change.
+            fcntl.flock(guard, fcntl.LOCK_EX | (fcntl.LOCK_NB if action == "record" else 0))
+        except BlockingIOError:
+            return 0
+        return record() if action == "record" else relight(action == "status")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        sys.exit(f"hc-relight: {error}")

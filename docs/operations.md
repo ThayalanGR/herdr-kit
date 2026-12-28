@@ -6,7 +6,7 @@
 - Keep Herdr's data, sessions, shared state and window files on the device. This kit never synchronizes notes between Macs.
 - The installer owns selected files and JSON entries. Local backups under ~/.local/share/herdr-kit include adopted files and can contain sensitive settings. Keep the directory private.
 - Finish active work and save notes before switching installations. Use the new layout after installing. Re-run install after Herdr updates to regenerate the layout and validate mods. If the stock layout is incompatible, stay on the previous version.
-- The two launchd labels are local.herdr-kit.update and local.herdr-kit.bridge. Check their logs under ~/.local/share/herdr-kit. The bridge listens on ~/.config/herdr/sessions/hc/herdr.sock. Source ~/.local/share/herdr-kit/current/bridge/zshrc-snippet.sh in shells that need it. Keep bridge disabled if another daemon owns the socket.
+- The launchd labels are local.herdr-kit.update, local.herdr-kit.bridge and local.herdr-kit.relight. Check their logs under ~/.local/share/herdr-kit. The bridge listens on ~/.config/herdr/sessions/hc/herdr.sock. Source ~/.local/share/herdr-kit/current/bridge/zshrc-snippet.sh in shells that need it. Keep bridge disabled if another daemon owns the socket.
 - Use hc-visible inside a Herdr terminal. Use hc-sweep to inspect owned helpers and collect only verified, completed children. See [Hybrid](../skills/hybrid/SKILL.md). The five Kit templates grant full access on install and upgrade. Codex uses `--dangerously-bypass-approvals-and-sandbox` and Claude uses `--dangerously-skip-permissions`. Reviewer limits and brief guardrails are instructions, with no CLI enforcement. Verify generated commands before delegating. Leave any startup or trust prompts to the operator.
 
 ## Troubleshooting
@@ -21,6 +21,16 @@
 Doctor reloads copies of managed mods in the Herdr checker. With scheduled updates enabled, changes to the desktop version or relevant stock assets trigger the check before the next update attempt. Warnings go to `~/.local/share/herdr-kit/local.herdr-kit.update.log`. A check failure still allows Kit to look for a compatible release.
 
 Notes passes editor requests through private temporary directories. A later request removes abandoned transfers older than one hour. Legacy CLI arguments are visible in process listings. Avoid putting sensitive text in commands. Local notes and recovery drafts remain on disk.
+
+## Reopen agents after a restart
+
+Herdr Core restarts a lost program only if it registered a resume command. Claude Code does not. Codex withholds it from sessions with full disk access. With `relight` on, `local.herdr-kit.relight` records the conversation open in each terminal when Core's state changes, at most every 30 seconds, and every five minutes. It never starts a stopped Core.
+
+- `~/.local/share/herdr-kit/relight.json` holds terminal and conversation IDs, folders and whether the agent had full access. No prompts, titles or transcripts. Turning the feature off, rolling back to a version without it or uninstalling deletes the file.
+- Claude Code conversations come from `~/.claude/sessions`. Codex conversations come from the writer lock held by the process, read with `lsof`. An unproven conversation is not recorded. Custom `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HC_SESSION` and remote machines are unsupported.
+- `herdr-kit relight` acts only on a terminal Core has restored since the agent was last seen and that shows an idle shell. It resumes one tab at a time and confirms the agent started. An agent started without a full-access flag reopens without one. Agents started with other options, such as a sandbox, permission mode or tool limits, are skipped so those limits are never lost. Resume them by hand.
+- A stopped tab usually shows a trust or login prompt. Resolve it there. Running the command again skips tabs that are already open.
+- An agent you quit up to several minutes before a restart can be offered again. Lost conversations are offered for seven days. Check `herdr-kit relight status` first. A conversation opened moments before a restart may not have been recorded. Find it with `claude --resume` or `codex resume`.
 
 ## Signed updates
 
