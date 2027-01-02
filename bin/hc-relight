@@ -26,12 +26,12 @@ sys.dont_write_bytecode = True
 loader = SourceFileLoader("hc_sibling", str(Path(__file__).resolve().with_name("hc-sibling")))
 sibling = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(sibling)
-FLAGS, call, require = sibling.FLAGS, sibling.call, sibling.require
+FLAGS, UUID, call, require, tool = sibling.FLAGS, sibling.UUID, sibling.call, sibling.require, sibling.tool
+claude_session, codex_threads, open_elsewhere = sibling.claude_session, sibling.codex_threads, sibling.open_elsewhere
 
 HOME = Path.home()
 DATA = HOME / ".local/share/herdr-kit"
 STORE = DATA / "relight.json"
-UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 APPS = {"claude-code": "claude", "codex": "codex"}
 SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "nu"}
 FULL = {flag for flags in FLAGS.values() for flag in flags if flag != "--no-daemon"} | {"--yolo"}
@@ -41,12 +41,6 @@ HARMLESS = ("check_for_update_on_startup=", "model_reasoning_effort=")
 KEEP = 7 * 86400  # Seconds to offer a lost conversation.
 SETTLE = 60  # Seconds an agent must be gone from a surviving shell to count as closed.
 STARTUP = float(os.environ.get("HERDR_KIT_RELIGHT_WAIT", 30))
-
-
-def tool(*args):
-    """Best effort. lsof exits 1 if any one process has already gone."""
-    return subprocess.run(args, capture_output=True, text=True, timeout=12,
-                          env={**os.environ, "TZ": "UTC", "LC_ALL": "C"}).stdout
 
 
 def core_running():
@@ -93,29 +87,6 @@ def terminals(wait=0):
         time.sleep(.5)
         return terminals(wait - .5)
     return found
-
-
-def codex_threads(pids):
-    """Codex holds one writer lock for every conversation it has open."""
-    threads, pid = {}, None
-    if pids:
-        for line in tool("lsof", "-nPw", "-a", "-p", ",".join(map(str, pids)), "-d", "0-1023", "-Fn").splitlines():
-            if line[0] == "p":
-                pid = int(line[1:])
-            elif match := re.fullmatch(rf"n{re.escape(str(HOME.resolve()))}/\.codex/thread-writer-locks/({UUID})\.lock", line):
-                threads.setdefault(pid, set()).add(match[1])
-    return threads
-
-
-def claude_session(pid, started):
-    try:
-        info = json.loads((HOME / f".claude/sessions/{pid}.json").read_bytes())
-    except (OSError, ValueError):
-        return None
-    # A leftover file can belong to an earlier process with the same ID.
-    if not started or " ".join(str(info.get("procStart")).split()) != started:
-        return None
-    return info if re.fullmatch(UUID, str(info.get("sessionId"))) else None
 
 
 def custom(provider, argv):
@@ -228,22 +199,6 @@ def saved(entry):
     if entry["provider"] == "claude":
         return any((HOME / ".claude/projects").glob(f'*/{entry["session"]}.jsonl'))
     return any((HOME / ".codex/sessions").glob(f'*/*/*/rollout-*{entry["session"]}*'))
-
-
-def open_elsewhere():
-    """Conversations open in any Claude or Codex process on this Mac."""
-    claude = {}
-    for path in (HOME / ".claude/sessions").glob("*.json"):
-        if path.stem.isdigit():
-            claude[path.stem] = None
-    if claude:
-        for line in tool("ps", "-o", "pid=,lstart=", "-p", ",".join(claude)).splitlines():
-            pid, *when = line.split()
-            claude[pid] = " ".join(when)
-    found = {info["sessionId"] for pid, when in claude.items() if (info := claude_session(pid, when))}
-    pids = [int(line.split()[0]) for line in tool("ps", "-axo", "pid=,comm=").splitlines()
-            if line.rstrip().endswith("codex")]
-    return found.union(*codex_threads(pids).values())
 
 
 def lost(store, live):

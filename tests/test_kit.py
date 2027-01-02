@@ -256,7 +256,7 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
         self.assertEqual(json.loads(self.keys.read_text()), {"global": {"cmd-t": "tab.new", "custom": "user"}})
 
     def test_hybrid_worker_commands(self):
-        roles = ("codex-implementer", "codex-reviewer", "codex-lead", "implementer", "reviewer")
+        roles = ("codex-implementer", "codex-reviewer", "codex-lead", "claude-lead", "implementer", "reviewer")
         models = {"codex-reviewer": "fixture-a", "implementer": "fixture-b"}
         self.cfg.write_text(json.dumps({"models": models}))
         self.assertIn("full access", self.call(KIT, "plan"))

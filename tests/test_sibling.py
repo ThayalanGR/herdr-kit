@@ -38,6 +38,7 @@ if args == ["get","t2"]:
     argv = json.loads(log.read_text())
     app = "claude-code" if argv[0].endswith("/claude") else "codex"
     if case=="lost": argv = argv[:1]
+    if case=="node": argv = ["node", *argv]
     output(dict(address="t2",parent=None,state="live",cwd=str(home),turn=0,
                 foreground=dict(argv=argv),status=dict(app=app,state="blocked" if case=="blocked" else "idle")))
 if args[0]=="read":
@@ -59,6 +60,13 @@ class SiblingTest(unittest.TestCase):
         self.home = home = Path(tmp.name).resolve()
         tools = home / ".local/bin"
         tools.mkdir(parents=True)
+        if case=="running":
+            # This test process stands in for a Claude outside Herdr, started without the ID.
+            started = subprocess.run(["ps","-o","lstart=","-p",str(os.getpid())],capture_output=True,text=True,
+                                     env=dict(os.environ,TZ="UTC",LC_ALL="C")).stdout
+            (home/".claude/sessions").mkdir(parents=True)
+            (home/f".claude/sessions/{os.getpid()}.json").write_text(json.dumps(
+                dict(sessionId=SESSION,procStart=started)))
         for name in ("hc","herdr-app","claude","codex"):
             path = tools / name
             path.write_text("#!/usr/bin/env python3\n" + FAKE)
@@ -79,6 +87,7 @@ class SiblingTest(unittest.TestCase):
             self.assertEqual(r.returncode,0,r.stderr)
             self.assertEqual(json.loads((self.home/"launch").read_text())[1:],flags)
             self.assertEqual((self.home/"sent").read_text(),"check only")
+            self.assertIn("Independent session with no parent",r.stdout)
             if provider=="codex":
                 self.assertIn("unconfirmed",r.stderr)
             else:
@@ -89,8 +98,14 @@ class SiblingTest(unittest.TestCase):
                              flags+["--resume" if provider=="claude" else "resume",SESSION])
             self.assertFalse((self.home/"sent").exists())
 
+    def test_agent_running_under_an_interpreter(self):
+        result = self.launch("claude","task",case="node")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual((self.home/"sent").read_text(),"task")
+
     def test_preflight_stops_before_opening(self):
         for args, kw in [(("--resume","latest"),{}), (("--resume",SESSION),dict(case="live")),
+                         (("--resume",SESSION),dict(case="running")),
                          (("task","--resume",SESSION),{}), ((),dict(case="duplicate")),
                          ((),dict(menu=["claude"]))]:
             result = self.launch("claude",*args,**kw)

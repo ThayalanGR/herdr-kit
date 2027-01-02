@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Open one independent interactive tab via hc-visible --sibling."""
+"""Open one independent interactive tab via hc-visible --sibling.
+
+hc-visible --handoff --resume uses --resume-command and --resume-verify.
+"""
 import argparse
 import fcntl
 import json
@@ -16,6 +19,9 @@ FLAGS = {
     "codex": ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox"],
 }
 
+HOME = Path.home()
+UUID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+
 
 def require(ok, reason):
     if not ok:
@@ -25,7 +31,7 @@ def require(ok, reason):
 def command(provider, session):
     # Direct tab launches never expand shell aliases. Only accept a known
     # interactive command, never evaluate a shell string or copy worker prompts.
-    path = Path.home() / ".config/herdr-app/programs.json"
+    path = HOME / ".config/herdr-app/programs.json"
     programs = json.loads(path.read_text())["programs"] if path.exists() else {}
     flags = FLAGS[provider]
     argv = programs.get(provider, {}).get("run", [provider, *flags])
@@ -47,6 +53,106 @@ def call(*args):
     return result.stdout
 
 
+def tool(*args):
+    """Best effort. lsof exits 1 if any one process has already gone."""
+    return subprocess.run(args, capture_output=True, text=True, timeout=12,
+                          env={**os.environ, "TZ": "UTC", "LC_ALL": "C"}).stdout
+
+
+def codex_threads(pids):
+    """Codex holds one writer lock for every conversation it has open."""
+    threads, pid = {}, None
+    if pids:
+        for line in tool("lsof", "-nPw", "-a", "-p", ",".join(map(str, pids)), "-d", "0-1023", "-Fn").splitlines():
+            if line[0] == "p":
+                pid = int(line[1:])
+            elif match := re.fullmatch(rf"n{re.escape(str(HOME.resolve()))}/\.codex/thread-writer-locks/({UUID})\.lock", line):
+                threads.setdefault(pid, set()).add(match[1])
+    return threads
+
+
+def claude_session(pid, started):
+    try:
+        info = json.loads((HOME / f".claude/sessions/{pid}.json").read_bytes())
+    except (OSError, ValueError):
+        return None
+    # A leftover file can belong to an earlier process with the same ID.
+    if not started or " ".join(str(info.get("procStart")).split()) != started:
+        return None
+    return info if re.fullmatch(UUID, str(info.get("sessionId"))) else None
+
+
+def open_elsewhere():
+    """Conversations open in any Claude or Codex process on this Mac."""
+    claude = {}
+    for path in (HOME / ".claude/sessions").glob("*.json"):
+        if path.stem.isdigit():
+            claude[path.stem] = None
+    if claude:
+        for line in tool("ps", "-o", "pid=,lstart=", "-p", ",".join(claude)).splitlines():
+            pid, *when = line.split()
+            claude[pid] = " ".join(when)
+    found = {info["sessionId"] for pid, when in claude.items() if (info := claude_session(pid, when))}
+    pids = [int(line.split()[0]) for line in tool("ps", "-axo", "pid=,comm=").splitlines()
+            if line.rstrip().endswith("codex")]
+    return found.union(*codex_threads(pids).values())
+
+
+def hold(guard):
+    """One launch at a time, so two cannot pass the open check for the same conversation."""
+    try:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ValueError("Another session is still opening. Wait for it to finish") from None
+
+
+def resumable(provider, session):
+    """The command that resumes a saved conversation, once nothing else has it open."""
+    session = session.lower()
+    require(re.fullmatch(UUID, session), "Resume requires an exact session UUID")
+    argv = command(provider, session)
+    for t in json.loads(call("hc", "ls"))["terminals"]:
+        if t["state"] != "live" or t.get("agent") not in ("claude-code", "codex"):
+            continue
+        live = json.loads(call("hc", "get", t["address"]))
+        fg = live.get("foreground") or {}
+        require(session not in (fg.get("argv") or []) + (live.get("argv") or []),
+                f"Session already open in {t['address']}")
+    # A conversation started fresh has no ID in its arguments.
+    require(session not in open_elsewhere(), "Session already open in a running process")
+    return argv
+
+
+def verify(provider, tid, argv, folder, parent=None):
+    """Wait for startup, then check identity, arguments and permissions."""
+    app = "claude-code" if provider == "claude" else "codex"
+    deadline = time.monotonic() + 25
+    while True:
+        live = json.loads(call("hc", "get", tid))
+        status = live.get("status") or {}
+        require(live["address"] == tid and live["state"] == "live" and live["parent"] == parent,
+                "Unexpected session identity or parent")
+        require(status.get("state") not in ("blocked", "error"), "Startup needs operator attention")
+        actual = (live.get("foreground") or {}).get("argv") or []
+        if status.get("app") == app and actual and status.get("state") in ("idle", "done"):
+            break
+        require(time.monotonic() < deadline, "Startup unconfirmed. Check for a trust prompt")
+        time.sleep(.3)
+    # An npm install runs under node, so the program can follow its interpreter.
+    program, flags = actual[:1 - len(argv)], actual[1 - len(argv):]
+    require(Path(live["cwd"]).resolve() == folder and len(program) in (1, 2) and Path(program[-1]).name == provider
+            and flags == argv[1:], "Foreground program or launch arguments changed")
+    print("Full-access launch arguments verified.")
+    if app == "claude-code":
+        screen = call("hc", "read", tid, "--lines", "0").splitlines()
+        require(any(re.match(r"^\s*⏵⏵\s+bypass permissions on\b", line) for line in screen[-5:]),
+                "Claude bypass indicator missing. Check permissions in this tab")
+        print("Claude bypass permissions on.")
+    else:
+        print("Effective Codex permissions unconfirmed. Check /permissions in this tab.", file=sys.stderr)
+    return live
+
+
 def space_for(parent):
     spaces = [s for s in json.loads(call("herdr-app", "ls"))["spaces"]
               if not s.get("machine") and any(p["terminal"] == parent
@@ -58,26 +164,11 @@ def space_for(parent):
 def launch(args, parent):
     folder = Path(args.directory).resolve(strict=True)
     require(folder.is_dir() and args.name.strip(), "Specify a tab name and directory")
-    if args.resume is not None:
-        require(re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", args.resume)
-                and args.task is None, "Resume requires an exact session UUID and no new task")
-    argv = command(args.provider, args.resume)
+    require(args.resume is None or args.task is None, "Resume takes no new task")
+    argv = command(args.provider, None) if args.resume is None else resumable(args.provider, args.resume)
     space = space_for(parent)
     require(all(tab.get("name") != args.name for tab in space["tabs"]),
             "A tab with this name exists. Inspect it before launching.")
-    if args.resume:
-        for t in json.loads(call("hc", "ls"))["terminals"]:
-            if t["state"] != "live" or t.get("agent") not in ("claude-code", "codex"):
-                continue
-            live = json.loads(call("hc", "get", t["address"]))
-            fg = live.get("foreground") or {}
-            require(args.resume not in (fg.get("argv") or []) + (live.get("argv") or []),
-                    f"Session already open in {t['address']}")
-            if args.provider == "claude" and fg.get("pid"):
-                info = Path.home() / ".claude/sessions" / f"{int(fg['pid'])}.json"
-                if info.exists():
-                    require(json.loads(info.read_text()).get("sessionId") != args.resume,
-                            f"Session already open in {t['address']}")
     result = json.loads(call("herdr-app", "do", "tab.new", "--name", args.name,
                              "--space", space["id"], "--folder", str(folder),
                              "--argv", json.dumps(argv), "--focus", "false"))
@@ -85,41 +176,31 @@ def launch(args, parent):
     require(re.fullmatch("t[0-9a-z]+", tid) and tid != parent and result["space"] == space["id"],
             "Unexpected tab response")
     print(f"Opened {args.name} ({tid}) in {space['name']}. Inspect this tab on any failure.", flush=True)
-    app = "claude-code" if args.provider == "claude" else "codex"
-    deadline = time.monotonic() + 25
-    while True:
-        live = json.loads(call("hc", "get", tid))
-        status = live.get("status") or {}
-        require(live["address"] == tid and live["state"] == "live" and live["parent"] is None,
-                "Unexpected sibling identity or lifetime")
-        require(status.get("state") not in ("blocked", "error"), "Startup needs operator attention")
-        actual = (live.get("foreground") or {}).get("argv") or []
-        if status.get("app") == app and actual and status.get("state") in ("idle", "done"):
-            break
-        require(time.monotonic() < deadline, "Startup unconfirmed. Check for a trust prompt")
-        time.sleep(.3)
+    print(f"Independent session with no parent. It sends {parent} no notes. "
+          "For a session under this one use hc-visible --handoff.", flush=True)
+    live = verify(args.provider, tid, argv, folder)
     current = space_for(parent)
     require(current["id"] == space["id"] and any(tab["id"] == result["tab"] and
             [t["terminal"] for t in tab["terminals"]] == [tid] for tab in current["tabs"]),
             "Sibling tab moved or changed")
-    require(Path(live["cwd"]).resolve() == folder and Path(actual[0]).name == args.provider
-            and actual[1:] == argv[1:], "Foreground program or launch arguments changed")
-    print("Full-access launch arguments verified.")
-    if app == "claude-code":
-        screen = call("hc", "read", tid, "--lines", "0").splitlines()
-        require(any(re.match(r"^\s*⏵⏵\s+bypass permissions on\b", line) for line in screen[-5:]),
-                "Claude bypass indicator missing. Check permissions in this tab")
-        print("Claude bypass permissions on.")
-    else:
-        print("Effective Codex permissions unconfirmed. Check /permissions in this tab.", file=sys.stderr)
     if args.task:
-        require(status["state"] == "idle" and not live.get("turn"), "Tab already used. Task withheld")
+        require(live["status"]["state"] == "idle" and not live.get("turn"), "Tab already used. Task withheld")
         sent = json.loads(call("hc", "send", "--json", "--if", "idle", tid, "--", args.task))
         require(sent.get("started") is True, "First turn unconfirmed. Inspect the existing tab")
         print("Task started.")
 
 
-if __name__ == "__main__":
+def main():
+    if sys.argv[1:2] == ["--resume-command"]:
+        provider, session = sys.argv[2:]
+        require(provider in FLAGS, "Resume requires claude or codex")
+        hold(9)  # hc-visible shares this descriptor and keeps the lock until it exits.
+        print(json.dumps(resumable(provider, session)))
+        return
+    if sys.argv[1:2] == ["--resume-verify"]:
+        provider, tid, parent, folder, argv = sys.argv[2:]
+        verify(provider, tid, json.loads(argv), Path(folder).resolve(strict=True), parent)
+        return
     parser = argparse.ArgumentParser(prog="hc-visible --sibling")
     parser.add_argument("provider", choices=FLAGS)
     parser.add_argument("name")
@@ -127,14 +208,18 @@ if __name__ == "__main__":
     parser.add_argument("task", nargs="?")
     parser.add_argument("--resume")
     args = parser.parse_args()
+    parent = os.environ.get("HC_TERMINAL_ID", "")
+    require(re.fullmatch("t[0-9a-z]+", parent), "Run inside a local Herdr terminal")
+    lock = HOME / ".cache/herdr-kit/sibling.lock"
+    lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with lock.open("a") as guard:
+        hold(guard)
+        launch(args, parent)
+
+
+if __name__ == "__main__":
     try:
-        parent = os.environ.get("HC_TERMINAL_ID", "")
-        require(re.fullmatch("t[0-9a-z]+", parent), "Run inside a local Herdr terminal")
-        lock = Path.home() / ".cache/herdr-kit/sibling.lock"
-        lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with lock.open("a") as guard:
-            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            launch(args, parent)
+        main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         reason = "CLI timed out" if isinstance(error, subprocess.TimeoutExpired) else str(error)
         sys.exit(f"{reason}. Inspect herdr-app ls and hc ls. Do not start another copy.")
