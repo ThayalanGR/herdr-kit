@@ -66,7 +66,7 @@ Select terminal output or text in an agent's input box and right-click **Insert 
 
 ## Agent handoffs
 
-Run these inside a Herdr terminal with Hybrid enabled. To open a long-running session under the current one, use `hc-visible --handoff research . claude-lead "Research the options"`. Leave out the template to use `codex-lead`. The new tab keeps running if the current session ends, and the current session is told if it blocks or exits. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
+Run these inside a Herdr terminal with Hybrid enabled. To open a long-running session under the current one, use `hc-visible --handoff research . claude-lead "Research the options"`. Leave out the template to use `codex-lead`. The new tab keeps running if the current session ends, and the current session is told if it blocks or exits. It can start its own workers, and the sidebar nests them under it at any depth. Helpers built into Claude Code or Codex run inside a session and do not appear there. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
 
 To reopen a closed conversation under the current session, use `hc-visible --handoff --resume SESSION_UUID research . claude` (or `codex`).
 
