@@ -109,7 +109,7 @@ agent="$test_home/Library/LaunchAgents/local.herdr-kit.relight.plist"
 for role in codex-implementer codex-reviewer codex-lead; do
   grep -q '^command: .* --dangerously-bypass-approvals-and-sandbox ' "$templates/$role.md" || fail "Missing full access for $role."
 done
-for role in implementer reviewer; do
+for role in claude-lead implementer reviewer; do
   grep -q '^command: .* --dangerously-skip-permissions$' "$templates/$role.md" || fail "Missing full access for $role."
 done
 cmp "$data/previous.json" "$scratch/installed.json"

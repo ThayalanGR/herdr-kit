@@ -76,7 +76,7 @@ kit_terminal_id && hc get "$HC_TERMINAL_ID"
 
 ## Verify a handoff
 
-For independent tabs use the [interactive sibling launcher](../skills/hybrid/SKILL.md#interactive-sibling-handoffs). It checks `programs.json` for the selected provider. The supported interactive arguments are `claude --dangerously-skip-permissions` and `codex --no-daemon --dangerously-bypass-approvals-and-sandbox`. Missing overrides use these defaults. Other menu commands stop the launch for review. The launcher leaves shell startup files untouched. Local overrides to managed skills are preserved.
+For independent tabs use the [interactive sibling launcher](../skills/hybrid/SKILL.md#interactive-sibling-handoffs). It checks `programs.json` for the selected provider. The supported interactive arguments are `claude --dangerously-skip-permissions` and `codex --no-daemon --dangerously-bypass-approvals-and-sandbox`. Missing overrides use these defaults. Other menu commands stop the launch for review. `hc-visible --handoff --resume` uses the same command and startup checks, and keeps the current terminal as parent. Both refuse a conversation that any Claude or Codex process still has open. The launcher leaves shell startup files untouched. Local overrides to managed skills are preserved.
 
 Check fresh included usage for both providers and all applicable session and weekly windows. Skip live tests if headroom is unknown, stale or low. Use one small synthetic task and follow the [Hybrid workflow](../skills/hybrid/SKILL.md).
 

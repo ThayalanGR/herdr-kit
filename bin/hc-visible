@@ -14,6 +14,7 @@ if [[ ${1:-} == --sibling ]]; then
 fi
 mode=worker
 allow_agents=false
+resume=
 lifetime=(--bg)
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -23,10 +24,22 @@ while [[ $# -gt 0 ]]; do
     --allow-agents)
       allow_agents=true
       ;;
+    --resume)
+      resume=${2:?Specify the session UUID}
+      shift
+      ;;
     *) break ;;
   esac
   shift
 done
+if [[ -n $resume ]]; then
+  # A saved conversation keeps its own instructions, so it takes a provider and no template or task.
+  if [[ $mode != handoff || $# -ne 3 || ( $3 != claude && $3 != codex ) ]]; then
+    echo 'Usage: hc-visible --handoff --resume SESSION_UUID NAME DIRECTORY claude|codex' >&2
+    exit 2
+  fi
+  set -- "$1" "$2" "$3" none
+fi
 if [[ $mode == handoff ]]; then
   lifetime+=(--outlive-parent)
   if [[ $# -eq 3 ]]; then
@@ -42,10 +55,18 @@ folder=$2
 role=$3
 task=$4
 trap 'echo "hc-visible failed for $name. Inspect hc ls before retrying." >&2' ERR
-"$hc" templates | "$jq" -e --arg role "$role" 'any(.templates[]; .name==$role)' >/dev/null || {
-  echo "Unknown Herdr template: $role" >&2
-  exit 2
-}
+if [[ -n $resume ]]; then
+  mkdir -p "$HOME/.cache/herdr-kit"
+  exec 9>>"$HOME/.cache/herdr-kit/sibling.lock"
+  argv=$("$(dirname "$0")/hc-sibling" --resume-command "$role" "$resume")
+  program=(--)
+  while IFS= read -r arg; do program+=("$arg"); done < <("$jq" -r '.[]' <<<"$argv")
+else
+  "$hc" templates | "$jq" -e --arg role "$role" 'any(.templates[]; .name==$role)' >/dev/null || {
+    echo "Unknown Herdr template: $role" >&2
+    exit 2
+  }
+fi
 parent_space() {
   "$app" ls | "$jq" -ec --arg p "$parent" '
     [.spaces[] | select(any(.tabs[].terminals[]; .terminal==$p))] |
@@ -59,12 +80,13 @@ if [[ $mode == worker ]]; then
     task="$task Do not start other agents."
   fi
 fi
+[[ -n $resume ]] || program=("$role" "$task")
 # hc run --bg still waits for first-message delivery. Show the terminal during startup.
 reply=$(mktemp "${TMPDIR:-/tmp}/hc-visible.XXXXXXXXXX")
 trap 'unlink "$reply"' EXIT
 token=${reply##*/}
 "$hc" run --json "${lifetime[@]}" --parent "$parent" --label "hybrid.owner=$parent" --label "hybrid.mode=$mode" \
-  --label "hybrid.launch=$token" --name "$name" --cwd "$folder" "$role" "$task" >"$reply" &
+  --label "hybrid.launch=$token" --name "$name" --cwd "$folder" "${program[@]}" >"$reply" &
 launcher=$!
 id=
 delay=0.1
@@ -192,12 +214,14 @@ for attempt in 1 2; do
   "$jq" -ec 'select(.has_parent) | del(.space_id,.has_parent)' <<<"$attached"
   break
 done
-if [[ ! -s $reply ]]; then
+if [[ -z $resume && ! -s $reply ]]; then
   echo "$name is visible. Waiting for the first message. Check the tab for startup prompts." >&2
 fi
 wait "$launcher"
 "$jq" -e --arg id "$id" '.address==$id' "$reply" >/dev/null
-if ! "$jq" -e '.first_message.sent == true' "$reply" >/dev/null; then
+if [[ -n $resume ]]; then
+  "$(dirname "$0")/hc-sibling" --resume-verify "$role" "$id" "$parent" "$folder" "$argv"
+elif ! "$jq" -e '.first_message.sent == true' "$reply" >/dev/null; then
   reason=$("$jq" -r '.first_message.reason // "delivery unconfirmed"' "$reply")
   echo "Task delivery failed for $name ($id): $reason. Inspect hc read $id before retrying." >&2
   exit 1

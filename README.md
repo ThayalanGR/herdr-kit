@@ -66,9 +66,11 @@ Select terminal output or text in an agent's input box and right-click **Insert 
 
 ## Agent handoffs
 
-For an independent interactive tab use `hc-visible --sibling claude "Research" .` or `hc-visible --sibling codex "Review" .`. Add a quoted first task or `--resume SESSION_UUID`. These launch with **full access** in trusted folders. Verify the active Codex profile with `/permissions`. See the [Hybrid skill](skills/hybrid/SKILL.md) for delivery and recovery.
+Run these inside a Herdr terminal with Hybrid enabled. To open a long-running session under the current one, use `hc-visible --handoff research . claude-lead "Research the options"`. Leave out the template to use `codex-lead`. The new tab keeps running if the current session ends, and the current session is told if it blocks or exits. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
 
-With Hybrid enabled, run `hc-visible --handoff review . "Review the current changes"` inside a Herdr terminal. The tab opens during startup. If task delivery fails, check the tab for prompts and inspect the reported terminal with `hc read` before retrying.
+To reopen a closed conversation under the current session, use `hc-visible --handoff --resume SESSION_UUID research . claude` (or `codex`).
+
+For an independent tab with no parent use `hc-visible --sibling claude "Research" .` or `hc-visible --sibling codex "Review" .`. Add a quoted first task or `--resume SESSION_UUID`. These launch with **full access** in trusted folders. Verify the active Codex profile with `/permissions`. See the [Hybrid skill](skills/hybrid/SKILL.md) for delivery and recovery.
 
 ## Reopen agents after a restart
 
