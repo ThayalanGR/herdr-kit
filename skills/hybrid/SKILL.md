@@ -75,9 +75,9 @@ hc-visible --handoff --resume "$session_id" "$name" "$folder" claude
 
 ## Delegate
 
-Read `~/.claude/skills/herdr/SKILL.md` first. Use `hc-visible` from either agent. Keep internal subagents out of this workflow.
+Read `~/.claude/skills/herdr/SKILL.md` first. Use `hc-visible` from either agent. Built-in helper agents run inside a session, so the sidebar never shows them. Use them only for quick lookups and give real work to a Herdr worker.
 
-Use one named Herdr tab per worker, never split panes. Claude and Codex leads can launch either engine. Keep workers under the lead that spawned them so parallel workers are siblings. After launching a batch, report its workspace and tab names in one short update while the workers are live.
+Use one named Herdr tab per worker, never split panes. Claude and Codex leads can launch either engine. Keep workers under the lead that spawned them so parallel workers are siblings. The sidebar nests every live worker under its parent at any depth. After launching a batch, report its workspace and tab names in one short update while the workers are live.
 
 ```sh
 hc-visible "$child" "$repo" codex-implementer "Hybrid folder: $D. Read brief.md, follow the hybrid skill. Write $child.md."
@@ -101,4 +101,4 @@ Protect handoffs, pinned or active work, blocked or unreported workers and unrel
 1. Read `brief.md` and `notes.md` before acting. Stay inside the brief's scope.
 2. Append decisions and blockers to `notes.md` as you go.
 3. Write the full result to `<your-name>.md` (your `--name`), then `hc send <parent> "<one line> — <path>"`. If the socket or files are inaccessible, finish with `HC-REPORT` and a short, non-sensitive result, checks and blockers in the final answer. Identify any missing artifacts. Do not seek broader permissions or send twice.
-4. Start further agents only if the brief explicitly allows it. For those workers, launch with `hc-visible --allow-agents` to omit the default instruction prohibiting delegation.
+4. Leads (`claude-lead`, `codex-lead`) opened with `--handoff` may start workers within their task, unless the brief forbids it. They follow the same limits: check usage, prefer one worker and collect it when done. Bounded workers start agents only if the brief explicitly allows it. Launch those with `hc-visible --allow-agents` to omit the default instruction prohibiting delegation.

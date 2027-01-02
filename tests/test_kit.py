@@ -278,6 +278,8 @@ assert.equal(menu.choose(), events[0].replace("notes.prepare-", "sheet-tabs-note
                     expected.extend(["--model", models[role]])
                 self.assertEqual(shlex.split(command), expected)
                 self.assertEqual(text.count("--dangerously"), 1)
+                # Only leads may delegate without permission in the brief.
+                self.assertEqual("You may start workers" in text, role.endswith("-lead"))
 
     def test_adopt_and_drift(self):
         self.notes.parent.mkdir()

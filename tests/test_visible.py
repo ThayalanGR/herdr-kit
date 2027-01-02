@@ -35,6 +35,7 @@ class VisibleTest(unittest.TestCase):
         self.assertTrue((self.home / "restored").exists())
         self.assertIn("--outlive-parent", (self.home / "run").read_text())
         self.assertNotIn("HC-REPORT", (self.home / "run").read_text())
+        self.assertNotIn("Do not start other agents", (self.home / "run").read_text())
         self.assertNotIn("hc read t2", result.stderr)
         self.assertEqual(json.loads(result.stdout.splitlines()[0])["terminal"], "t2")
 
